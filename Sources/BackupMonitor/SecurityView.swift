@@ -22,6 +22,9 @@ struct SecurityView: View {
                 Text("Keys")
             } footer: {
                 Text("The hourly backup reads the backup password and backup key from Keychain, so it runs without asking you. If this Mac is lost, your password manager has what a restore needs: the backup password, and the master key to make a new backup key.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
@@ -41,7 +44,11 @@ struct SecurityView: View {
             } header: {
                 Text("Protections")
             } footer: {
-                if let date = model.auditedAt { Text("Checked \(Format.relative(date).lowercased()) against B2 and this Mac.") }
+                if let date = model.auditedAt {
+                    Text("Checked \(Format.relative(date).lowercased()) against B2 and this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             Section("Encryption") {
                 LabeledContent("Backup data", value: "Encrypted by restic before upload (AES-256)")
