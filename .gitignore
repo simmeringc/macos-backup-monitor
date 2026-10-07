@@ -1,3 +1,8 @@
 .build/
 .swiftpm/
 .DS_Store
+# Never commit renders, logs or file listings from this Mac.
+shots/
+*.log
+*.jsonl
+*.tsv

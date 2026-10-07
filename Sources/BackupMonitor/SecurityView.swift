@@ -9,6 +9,22 @@ struct SecurityView: View {
     var body: some View {
         Form {
             Section {
+                KeyRow(name: "Backup password", technical: "restic repository password",
+                       purpose: "Encrypts your backups and unlocks them for a restore.",
+                       places: [.keychain, .passwordManager])
+                KeyRow(name: "Backup key", technical: "B2 key my-mac-backup-key-2",
+                       purpose: "Lets this Mac upload to the my-mac-backup bucket. It cannot delete anything.",
+                       places: [.keychain])
+                KeyRow(name: "Master key", technical: "B2 master application key",
+                       purpose: "Manages your Backblaze account and makes new keys. Never stored on this Mac.",
+                       places: [.passwordManager])
+            } header: {
+                Text("Keys")
+            } footer: {
+                Text("The hourly backup reads the backup password and backup key from Keychain, so it runs without asking you. If this Mac is lost, your password manager has what a restore needs: the backup password, and the master key to make a new backup key.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
                 if model.auditItems.isEmpty {
                     HStack { ProgressView().controlSize(.small); Text("Checking…").foregroundStyle(.secondary) }
                 }
@@ -73,5 +89,43 @@ struct SecurityView: View {
         case .warn: .orange
         case .fail: .red
         }
+    }
+}
+
+/// One secret: plain name, what it is technically, what it does, and where it is stored.
+private struct KeyRow: View {
+    enum Place {
+        case keychain, passwordManager
+        var label: String { self == .keychain ? "Keychain on this Mac" : "your password manager" }
+        var symbol: String { self == .keychain ? "laptopcomputer" : "lock.shield" }
+    }
+
+    let name: String
+    let technical: String
+    let purpose: String
+    let places: [Place]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "key.fill").foregroundStyle(.secondary).frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(name).font(.body.weight(.medium))
+                    Text(technical).font(.caption).foregroundStyle(.tertiary)
+                }
+                Text(purpose).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 4) {
+                ForEach(places, id: \.self) { place in
+                    Label(place.label, systemImage: place.symbol)
+                        .font(.caption)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.quaternary.opacity(0.6), in: .capsule)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

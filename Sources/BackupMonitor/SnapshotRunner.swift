@@ -23,6 +23,11 @@ enum SnapshotRunner {
                 await capture(view, size: CGSize(width: 980, height: 660), titled: true,
                               appearance: appearance, to: directory.appending(path: "\(section.slug)-\(name).png"))
             }
+            let coverage = NavigationStack {
+                CoverageView(initialExpanded: ["home", "home/data", "home/data/projects", "home/Library"])
+            }.environment(model)
+            await capture(coverage, size: CGSize(width: 900, height: 1400), titled: true, appearance: appearance,
+                          to: directory.appending(path: "coverage-expanded-\(name).png"))
             if let latest = model.snapshots.first {
                 let detail = MainWindow(initialSection: .snapshots, initialSnapshot: latest.id).environment(model)
                 await capture(detail, size: CGSize(width: 1180, height: 660), titled: true, appearance: appearance,

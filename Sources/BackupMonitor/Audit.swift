@@ -135,7 +135,7 @@ enum Audit {
         }
         return AuditItem(id: "keychain", title: "Backup secrets are in Keychain",
                          status: missing.isEmpty ? .pass : .fail,
-                         detail: missing.isEmpty ? "Repository password and B2 key are stored in the login keychain, never in files."
+                         detail: missing.isEmpty ? "The backup password and backup key are in the login keychain, never in plain files."
                                                  : "Missing: \(missing.joined(separator: ", ")).")
     }
 
