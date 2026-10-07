@@ -12,13 +12,13 @@ struct AuditItem: Identifiable {
 /// Live checks of the protections around the backups.
 /// Nothing here changes anything; secrets are read only to ask B2 what the key may do.
 enum Audit {
-    static func run(lastBackup: RunRecord?) async -> [AuditItem] {
+    static func run(lastBackup: RunRecord?, latestSnapshot: Snapshot?) async -> [AuditItem] {
         async let key = b2Checks()
         async let pinned = Shell.run("/opt/homebrew/bin/brew", ["list", "--pinned"])
         async let version = Restic.version()
         async let keychain = keychainCheck()
         var items = await key
-        items.append(fullDiskAccess(lastBackup: lastBackup))
+        items.append(fullDiskAccess(lastBackup: lastBackup, latestSnapshot: latestSnapshot))
         let pinnedList = await pinned.output.split(separator: "\n").map(String.init)
         let resticVersion = await version
         items.append(AuditItem(id: "pinned", title: "restic is pinned in Homebrew",
@@ -99,13 +99,19 @@ enum Audit {
 
     // MARK: Local checks
 
-    private static func fullDiskAccess(lastBackup: RunRecord?) -> AuditItem {
-        let unreadable = lastBackup?.outcome == .fail && lastBackup?.detail.contains("exit 3") == true
-        return AuditItem(id: "fda", title: "restic can read protected folders",
-                         status: unreadable ? .fail : .pass,
-                         detail: unreadable
-                             ? "The last backup skipped unreadable files. Re-grant Full Disk Access to restic's current Homebrew path."
-                             : "The last backup read Desktop, Documents, Downloads and Photos without errors.")
+    private static func fullDiskAccess(lastBackup: RunRecord?, latestSnapshot: Snapshot?) -> AuditItem {
+        let title = "restic can read protected folders"
+        if lastBackup?.outcome == .warn || lastBackup?.detail.contains("exit 3") == true {
+            return AuditItem(id: "fda", title: title, status: .fail,
+                             detail: "The last backup couldn't read some files. Re-grant Full Disk Access to restic's current Homebrew path.")
+        }
+        let desktop = Paths.home.appending(path: "Desktop").path(percentEncoded: false)
+        guard let latestSnapshot, latestSnapshot.paths.contains(desktop) else {
+            return AuditItem(id: "fda", title: title, status: .warn,
+                             detail: "Not verified yet: no finished snapshot includes Desktop, Documents, Downloads or Photos.")
+        }
+        return AuditItem(id: "fda", title: title, status: .pass,
+                         detail: "Snapshot \(latestSnapshot.shortID) read Desktop, Documents, Downloads and Photos without errors.")
     }
 
     private static func claudeRules() -> AuditItem {

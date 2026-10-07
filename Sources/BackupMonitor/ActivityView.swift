@@ -8,20 +8,25 @@ struct ActivityView: View {
     @State private var sortOrder = [KeyPathComparator(\RunRecord.date, order: .reverse)]
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", problems = "Problems", backups = "Backups"
+        case all = "All", backups = "Backups", problems = "Problems", alerts = "Alerts"
         var id: String { rawValue }
     }
 
     private var rows: [RunRecord] {
         model.runs
+            .filter { !$0.isBookkeeping }
             .filter { run in
                 switch filter {
                 case .all: true
-                case .problems: run.outcome == .fail || run.outcome == .warn
                 case .backups: run.kind == .backup
+                case .problems: run.outcome == .fail || run.outcome == .warn
+                case .alerts: run.kind == .alert
                 }
             }
-            .filter { search.isEmpty || $0.detail.localizedCaseInsensitiveContains(search) }
+            .filter { run in
+                search.isEmpty || [run.summary, run.detail, run.kind.rawValue, run.outcome.label]
+                    .contains { $0.localizedCaseInsensitiveContains(search) }
+            }
             .sorted(using: sortOrder)
     }
 
@@ -30,17 +35,17 @@ struct ActivityView: View {
             TableColumn("Time", value: \.date) { run in
                 Text(run.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).monospacedDigit()
             }
-            .width(min: 110, ideal: 120)
+            .width(min: 110, ideal: 130)
             TableColumn("Result", value: \.outcome.rawValue) { run in
                 Label(run.outcome.label, systemImage: run.outcome.symbol).foregroundStyle(run.outcome.tint)
             }
             .width(min: 90, ideal: 100)
             TableColumn("Task", value: \.kind.rawValue)
-                .width(min: 70, ideal: 90)
+                .width(min: 90, ideal: 110)
             TableColumn("Details") { run in
                 Text(run.summary).help(run.detail)
             }
-            .width(min: 240, ideal: 380)
+            .width(min: 200, ideal: 260)
             TableColumn("Duration") { run in
                 Text(Format.duration(run.duration)).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -48,12 +53,28 @@ struct ActivityView: View {
         }
         .overlay {
             if rows.isEmpty {
-                ContentUnavailableView(filter == .problems ? "No problems" : "No runs",
-                                       systemImage: filter == .problems ? "checkmark.seal" : "tray",
-                                       description: Text(filter == .problems ? "Every recorded run succeeded." : "Nothing matches."))
+                ContentUnavailableView(filter == .problems ? "No problems" : filter == .alerts ? "No alerts" : "No activity",
+                                       systemImage: filter == .problems ? "checkmark.seal" : filter == .alerts ? "bell.slash" : "tray",
+                                       description: Text(filter == .problems ? "Every recorded run succeeded."
+                                                         : filter == .alerts ? "No alerts have been sent." : "Nothing matches."))
             }
         }
-        .searchable(text: $search, prompt: "Search details")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.isBackingUp {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.runStartedAt.map { "Backup in progress since \(Format.clock($0))" } ?? "Backup in progress")
+                    Spacer()
+                    if let progress = model.progress {
+                        Text("\(Int(progress.percentDone * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
+        .searchable(text: $search, prompt: "Search activity")
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Show", selection: $filter) {

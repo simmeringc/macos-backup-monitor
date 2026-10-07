@@ -4,7 +4,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case activity = "Activity"
     case snapshots = "Snapshots"
-    case storage = "Storage & Cost"
+    case storage = "Storage"
     case coverage = "Coverage"
     case schedule = "Schedule"
     case security = "Security"

@@ -11,10 +11,11 @@ it changes nothing.
 |---|---|
 | Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late, red failing) |
 | Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
-| Activity | Every run from `status.log`, filterable and searchable |
+| Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent |
 | Snapshots | Every snapshot, and the files that changed versus the one before |
-| Storage & Cost | Size in B2, monthly cost estimate, uploads per day, B2 caps |
-| Schedule | The two launchd jobs, what is backed up, retention, the config mirror, open at login |
+| Storage | Size in B2, monthly cost estimate, uploads per day, B2 caps |
+| Coverage | The home folder as a tree: backed up, waiting for first backup, via config mirror, not backed up (judged against the latest snapshot) |
+| Schedule | The two launchd jobs, retention, the config mirror, open at login |
 | Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
@@ -24,7 +25,8 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 
 | Piece | Location |
 |---|---|
-| Backup scripts | `~/.local/bin/restic-data*` |
+| Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`) |
+| Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
 | Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup) |

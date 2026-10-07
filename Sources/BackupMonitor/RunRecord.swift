@@ -1,15 +1,23 @@
 import Foundation
 
-/// One line of status.log, e.g.
-///   2026-10-07 12:57 OK   snapshot c9d69fd5  75 new, 181 changed  +6 MB  73s
-///   2026-10-07 16:00 FAIL exit 1  no snapshot  "unable to open repository"
-///   2026-10-07 17:00 SKIP previous run still going
+/// One event from status.log. The backup scripts write one line per event, e.g.
+///   2026-10-07 15:00 START backup 13 folders
+///   2026-10-07 15:00 OK   config mirror 504 files
+///   2026-10-07 15:02 OK   snapshot c3b67e1c  0 new, 18 changed  +72522 bytes  112s
+///   2026-10-07 15:02 WARN snapshot 9f1e2a3b  3 new, 4 changed  +1024 bytes  80s  "2 files unreadable"
+///   2026-10-07 15:02 FAIL exit 1  no snapshot  "unable to open repository"
+///   2026-10-07 15:02 OK   forget+prune  removed 3 snapshots  41s
+///   2026-10-07 15:03 OK   check 5%  790s
+///   2026-10-07 16:00 SKIP previous run still going
 ///   2026-10-07 18:00 WARN no successful backup for 4h (last: Tue 10-07 14:00)
+///   2026-10-07 18:00 ALERT No backup in 4 hours: Last good backup: Tue 10/7 14:00.
+/// Older lines record "+<n> MB" instead of bytes; both are read.
 struct RunRecord: Identifiable, Hashable {
-    enum Outcome: String { case ok = "OK", fail = "FAIL", skip = "SKIP", warn = "WARN" }
-    enum Kind: String { case backup = "Backup", cleanup = "Cleanup", check = "Check", configs = "Config copy", watchdog = "Watchdog", other = "Other" }
+    enum Outcome: String { case ok = "OK", fail = "FAIL", skip = "SKIP", warn = "WARN", start = "START", alert = "ALERT" }
+    enum Kind: String { case backup = "Backup", configs = "Config mirror", cleanup = "Cleanup", check = "Integrity check",
+                        watchdog = "Watchdog", alert = "Alert", other = "Other" }
 
-    let id: Int
+    let id: String
     let date: Date
     let outcome: Outcome
     let kind: Kind
@@ -17,10 +25,17 @@ struct RunRecord: Identifiable, Hashable {
     var snapshot: String?
     var newFiles: Int?
     var changedFiles: Int?
-    var addedMB: Int?
+    var uploadedBytes: Int64?
     var duration: TimeInterval?
+    var count: Int?           // files mirrored, snapshots removed, files unreadable
+    var interrupted = false   // a START with no result: killed by a reboot, sleep or crash
+    var roundedToMB = false   // legacy lines recorded whole MB, rounded down
 
-    static func parse(_ text: String) -> [RunRecord] {
+    // MARK: Parsing
+
+    /// Parses status.log oldest-first and adds an "Interrupted" record for every backup that
+    /// started but never reported a result (except the one running now).
+    static func parse(_ text: String, backupRunning: Bool) -> [RunRecord] {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -32,24 +47,30 @@ struct RunRecord: Identifiable, Hashable {
             let word = rest.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
             guard let outcome = Outcome(rawValue: word) else { continue }
             let detail = rest.dropFirst(word.count).trimmingCharacters(in: .whitespaces)
-            var record = RunRecord(id: index, date: date, outcome: outcome, kind: kind(of: detail, outcome: outcome), detail: detail)
-            if record.kind == .backup { record.fillBackupNumbers() }
+            var record = RunRecord(id: "line-\(index)", date: date, outcome: outcome,
+                                   kind: kind(of: detail, outcome: outcome), detail: detail)
+            record.fillNumbers()
             records.append(record)
         }
-        return records
+        return markInterrupted(records, backupRunning: backupRunning)
     }
 
     private static func kind(of detail: String, outcome: Outcome) -> Kind {
-        if outcome == .warn { return .watchdog }
+        switch outcome {
+        case .alert: return .alert
+        case .start: return detail.hasPrefix("backup") ? .backup : .other
+        case .skip: return .backup
+        default: break
+        }
+        if detail.hasPrefix("no successful backup") { return .watchdog }
         if detail.hasPrefix("forget+prune") { return .cleanup }
         if detail.hasPrefix("check") { return .check }
         if detail.hasPrefix("config mirror") { return .configs }
-        if outcome == .skip { return .backup }
         if detail.hasPrefix("snapshot") || detail.hasPrefix("exit") { return .backup }
         return .other
     }
 
-    private mutating func fillBackupNumbers() {
+    private mutating func fillNumbers() {
         func capture(_ pattern: String) -> String? {
             guard let regex = try? NSRegularExpression(pattern: pattern),
                   let match = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)),
@@ -59,20 +80,97 @@ struct RunRecord: Identifiable, Hashable {
         snapshot = capture(#"snapshot ([0-9a-f]{8})"#)
         newFiles = capture(#"(\d+) new"#).flatMap(Int.init)
         changedFiles = capture(#"(\d+) changed"#).flatMap(Int.init)
-        addedMB = capture(#"\+(\d+) MB"#).flatMap(Int.init)
-        duration = capture(#"(\d+)s\s*$"#).flatMap(Double.init)
+        if let bytes = capture(#"\+(\d+) bytes"#).flatMap(Int64.init) {
+            uploadedBytes = bytes
+        } else if let mb = capture(#"\+(\d+) MB"#).flatMap(Int64.init) {
+            uploadedBytes = mb * 1_000_000
+            roundedToMB = true
+        }
+        duration = capture(#"\s(\d+)s(?:\s|$)"#).flatMap(Double.init)
+        switch kind {
+        case .configs: count = capture(#"config mirror (\d+) files"#).flatMap(Int.init)
+        case .cleanup: count = capture(#"removed (\d+) snapshots"#).flatMap(Int.init)
+        case .backup where outcome == .warn: count = capture(#"(\d+) files unreadable"#).flatMap(Int.init)
+        default: break
+        }
     }
+
+    /// A START needs a backup result (OK, WARN or FAIL) before the next START. Without one,
+    /// the run was killed; the last START is still in progress if the job is running.
+    private static func markInterrupted(_ records: [RunRecord], backupRunning: Bool) -> [RunRecord] {
+        var result: [RunRecord] = []
+        var openStart: RunRecord?
+        for var record in records {
+            if record.kind == .backup && record.outcome == .start {
+                if let open = openStart { result.append(interruption(of: open)) }
+                openStart = record
+            } else if record.kind == .backup && [.ok, .warn, .fail].contains(record.outcome) {
+                // FAIL lines carry no duration; take it from the run's START (minute precision).
+                if let open = openStart, record.duration == nil { record.duration = record.date.timeIntervalSince(open.date) }
+                openStart = nil
+            }
+            result.append(record)
+        }
+        if let open = openStart, !backupRunning { result.append(interruption(of: open)) }
+        return result
+    }
+
+    private static func interruption(of start: RunRecord) -> RunRecord {
+        var record = RunRecord(id: start.id + "-interrupted", date: start.date, outcome: .fail, kind: .backup,
+                               detail: "interrupted before finishing")
+        record.interrupted = true
+        return record
+    }
+
+    // MARK: Presentation
 
     /// A short human sentence for lists.
     var summary: String {
+        if interrupted { return "Stopped before finishing: the Mac restarted, slept, or the job crashed" }
         switch (kind, outcome) {
+        case (.backup, .start):
+            return "Started" + (detail.split(separator: " ").dropFirst().first.map { ", \($0) folders" } ?? "")
         case (.backup, .ok):
-            let added = addedMB.map { $0 == 0 ? "nothing new to upload" : "\($0) MB uploaded" } ?? ""
-            return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · \(added)"
-        case (_, .skip): return "Skipped: the previous run was still going"
-        case (.cleanup, .ok): return "Old snapshots removed"
-        case (.check, .ok): return "Backup data verified"
-        default: return detail
+            return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText
+        case (.backup, .warn):
+            return "Saved, but \(count.map(String.init) ?? "some") files couldn't be read · " + uploadText
+        case (.backup, .skip):
+            return "Skipped: the previous run was still going"
+        case (.configs, .ok):
+            return count.map { "Mirrored \($0.formatted()) config files" } ?? "Config files mirrored"
+        case (.cleanup, .ok):
+            return count.map { $0 == 0 ? "No snapshots to remove" : "Removed \($0) old snapshot\($0 == 1 ? "" : "s")" } ?? "Old snapshots removed"
+        case (.check, .ok):
+            return "Downloaded 5% of the backup and verified it"
+        case (.backup, .fail):
+            let reason = quoted ?? "unknown error"
+            return "Failed: \(reason)" + (exitCode.map { " (exit \($0))" } ?? "")
+        case (.watchdog, _):
+            return "No successful backup for " + (detail.split(separator: " ").dropFirst(4).first.map { "\($0)".replacingOccurrences(of: "h", with: " hours") } ?? "a while")
+                + (detail.range(of: "(last: ").map { " · last " + detail[$0.upperBound...].dropLast() } ?? "")
+        case (.configs, .fail), (.cleanup, .fail), (.check, .fail):
+            return "Failed" + (quoted.map { ": \($0)" } ?? "")
+        case (.alert, _):
+            return detail
+        default:
+            return detail
         }
     }
+
+    /// The quoted reason at the end of FAIL and WARN lines, if any.
+    private var quoted: String? {
+        guard let open = detail.firstIndex(of: "\""), let close = detail.lastIndex(of: "\""), open < close else { return nil }
+        return String(detail[detail.index(after: open)..<close])
+    }
+
+    private var exitCode: String? { detail.hasPrefix("exit ") ? detail.split(separator: " ").dropFirst().first.map(String.init) : nil }
+
+    private var uploadText: String {
+        guard let uploadedBytes else { return "upload size unknown" }
+        if roundedToMB { return uploadedBytes == 0 ? "under 1 MB uploaded" : "about \(Format.bytes(uploadedBytes)) uploaded" }
+        return uploadedBytes == 0 ? "nothing to upload" : Format.bytes(uploadedBytes) + " uploaded"
+    }
+
+    /// Hidden from the Activity table by default: each START is shown through its result row.
+    var isBookkeeping: Bool { outcome == .start }
 }

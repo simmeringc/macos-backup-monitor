@@ -48,7 +48,6 @@ final class BackupModel {
 
     func refresh() async {
         let statusText = (try? String(contentsOf: Paths.statusLog, encoding: .utf8)) ?? ""
-        runs = RunRecord.parse(statusText).reversed()
         lastSuccess = Self.readEpoch(Paths.lastSuccess)
         lastStart = Self.readEpoch(Paths.lastStart)
         lastCheckMonth = Self.readText(Paths.lastCheck)
@@ -56,6 +55,7 @@ final class BackupModel {
         watchdogJob = await JobState.read(label: Paths.watchdogJob)
         let wasBackingUp = isBackingUp
         backupJob = await JobState.read(label: Paths.backupJob)
+        runs = RunRecord.parse(statusText, backupRunning: isBackingUp).reversed()
         progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun) : nil
         runStartedAt = isBackingUp ? await Self.resticStartTime() : nil
         diskFree = (try? Paths.home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -86,7 +86,7 @@ final class BackupModel {
     func runAudit() async {
         guard !auditing else { return }
         auditing = true
-        auditItems = await Audit.run(lastBackup: lastBackupRun)
+        auditItems = await Audit.run(lastBackup: lastBackupRun, latestSnapshot: snapshots.first)
         auditedAt = .now
         auditing = false
     }
@@ -94,12 +94,17 @@ final class BackupModel {
     /// A backup is running when launchd says the job is running (the lock alone can be stale).
     var isBackingUp: Bool { backupJob.running }
 
-    var lastBackupRun: RunRecord? { runs.first { $0.kind == .backup && $0.outcome != .skip } }
+    /// The latest finished backup (succeeded, partial, failed or interrupted).
+    var lastBackupRun: RunRecord? { runs.first { $0.kind == .backup && [.ok, .warn, .fail].contains($0.outcome) } }
+
+    var lastCleanup: RunRecord? { runs.first { $0.kind == .cleanup } }
+    var lastCheck: RunRecord? { runs.first { $0.kind == .check } }
 
     var health: Health {
         if isBackingUp { return lastBackupRun?.outcome == .fail ? .failing : .running }
         guard let lastSuccess else { return runs.isEmpty ? .unknown : .failing }
         if lastBackupRun?.outcome == .fail { return .failing }
+        if lastBackupRun?.outcome == .warn { return .late }
         let age = Date.now.timeIntervalSince(lastSuccess)
         if age > 3 * 3600 { return .failing }
         if age > 1.5 * 3600 { return .late }
@@ -116,7 +121,7 @@ final class BackupModel {
 
     var recentFailures: [RunRecord] {
         let dayAgo = Date.now.addingTimeInterval(-86_400)
-        return runs.filter { ($0.outcome == .fail || $0.outcome == .warn) && $0.date > dayAgo }
+        return runs.filter { [.fail, .warn].contains($0.outcome) && $0.date > dayAgo }
     }
 
     func backUpNow() async {

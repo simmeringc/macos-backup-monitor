@@ -35,8 +35,8 @@ struct MenuPanel: View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
             FactRow(label: "Last backup", value: Format.clock(model.lastSuccess))
             FactRow(label: "Next backup", value: model.isBackingUp ? "After this one" : Format.clock(model.nextRun))
-            if let run = model.lastBackupRun, run.outcome == .ok {
-                FactRow(label: "Last upload", value: run.addedMB.map { $0 == 0 ? "Nothing new" : "\($0) MB" } ?? "—")
+            if let run = model.lastBackupRun, run.outcome != .fail {
+                FactRow(label: "Last upload", value: run.uploadedBytes.map { $0 == 0 ? "Nothing new" : Format.bytes($0) } ?? "—")
             }
             FactRow(label: "Destination", value: "Backblaze B2 · \(Paths.bucket)")
         }
@@ -95,13 +95,20 @@ struct RunningProgress: View {
         guard let start = model.runStartedAt else { return "In progress." }
         return "Started \(Format.clock(start)), running \(Format.duration(Date.now.timeIntervalSince(start)))."
     }
+
+    /// The backup script records last-start just before restic begins; a run that started
+    /// earlier than that file predates progress reporting.
+    private var reportsProgress: Bool {
+        guard let start = model.runStartedAt, let scripted = model.lastStart else { return false }
+        return abs(start.timeIntervalSince(scripted)) < 600
+    }
     var body: some View {
         if let progress = model.progress {
             ProgressSummary(progress: progress)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView().progressViewStyle(.linear)
-                Text(startedText + " Detailed progress starts with the next run.")
+                Text(startedText + (reportsProgress ? " Waiting for the first progress update…" : " Detailed progress starts with the next run."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

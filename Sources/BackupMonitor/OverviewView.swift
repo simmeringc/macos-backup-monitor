@@ -12,10 +12,12 @@ struct OverviewView: View {
                              detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
                     StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
                              detail: "Every hour, and at login", symbol: "calendar.badge.clock")
-                    StatCard(title: "Last cleanup", value: model.lastPruneDay.map(Self.day) ?? "Not yet",
-                             detail: "Keeps hourly 7 days, daily 90 days", symbol: "scissors")
-                    StatCard(title: "Last integrity check", value: model.lastCheckMonth.map(Self.month) ?? "Not yet",
-                             detail: "5% of the backup re-downloaded monthly", symbol: "checkmark.shield")
+                    StatCard(title: "Last cleanup", value: model.lastCleanup.map { Format.relative($0.date) } ?? model.lastPruneDay.map(Self.day) ?? "Not yet",
+                             detail: model.lastCleanup.map { "\($0.summary) · keeps hourly 7 days, daily 90" } ?? "Keeps hourly 7 days, daily 90 days",
+                             symbol: "scissors")
+                    StatCard(title: "Last integrity check", value: model.lastCheck.map { Format.relative($0.date) } ?? model.lastCheckMonth.map(Self.month) ?? "Not yet",
+                             detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · 5% re-downloaded monthly" } ?? "5% of the backup re-downloaded monthly",
+                             symbol: "checkmark.shield")
                 }
                 recentActivity
                 IconLegend(current: model.health)
@@ -47,9 +49,11 @@ struct OverviewView: View {
         switch model.health {
         case .running: "Uploading changes to Backblaze B2 (\(Paths.bucket))."
         case .healthy: "Everything in ~/data and your home folders is backed up to Backblaze B2."
-        case .late: "The last hourly backup didn't complete. The next one should catch up."
+        case .late: model.lastBackupRun?.outcome == .warn
+            ? "The last backup was saved, but some files couldn't be read."
+            : "The last hourly backup didn't complete. The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail
-            ? "The last backup failed: \(model.lastBackupRun?.detail ?? "")"
+            ? "The last backup failed: \(model.lastBackupRun?.summary ?? "")"
             : "No successful backup in over 3 hours."
         case .unknown: "The backup job hasn't written any results yet."
         }
@@ -76,7 +80,7 @@ struct OverviewView: View {
                         .padding(.vertical, 6)
                         if !model.runs.isEmpty { Divider() }
                     }
-                    ForEach(Array(model.runs.prefix(6).enumerated()), id: \.element.id) { index, run in
+                    ForEach(Array(model.runs.filter { !$0.isBookkeeping }.prefix(6).enumerated()), id: \.element.id) { index, run in
                         if index > 0 { Divider() }
                         RunRow(run: run).padding(.vertical, 6)
                     }

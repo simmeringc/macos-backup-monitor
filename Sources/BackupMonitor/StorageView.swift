@@ -17,7 +17,7 @@ struct StorageView: View {
                     StatCard(title: "Stored in B2", value: Format.bytes(model.stats?.totalSize),
                              detail: compression, symbol: "externaldrive.badge.icloud")
                     StatCard(title: "Estimated cost", value: cost,
-                             detail: "At $\(String(format: "%.2f", Self.pricePerTBMonth)) per TB per month; downloads free up to 3× storage",
+                             detail: "At $\(String(format: "%.2f", Self.pricePerTBMonth))/TB/month, plus deleted data B2 keeps 90 days",
                              symbol: "dollarsign.circle")
                     StatCard(title: "Snapshots", value: model.stats.map { "\($0.snapshotsCount)" } ?? "—",
                              detail: "Hourly for 7 days, daily for 90 days", symbol: "square.stack.3d.up")
@@ -31,7 +31,7 @@ struct StorageView: View {
             .frame(maxWidth: 900, alignment: .leading)
         }
         .toolbar { RepositoryRefreshButton() }
-        .navigationTitle("Storage & Cost")
+        .navigationTitle("Storage")
     }
 
     private var compression: String {
