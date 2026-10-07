@@ -65,7 +65,7 @@ enum Restic {
         }
     }
 
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -90,7 +90,7 @@ enum Restic {
         return ISO8601DateFormatter().date(from: text)
     }
 
-    private static func run(_ arguments: [String]) async throws -> Data {
+    static func run(_ arguments: [String]) async throws -> Data {
         let result = await Shell.run(Paths.resticWrapper.path(percentEncoded: false), arguments + ["--json", "--no-lock"])
         guard result.status == 0 else {
             let message = (result.errorOutput + result.output).split(separator: "\n").last.map(String.init) ?? "restic exited \(result.status)"

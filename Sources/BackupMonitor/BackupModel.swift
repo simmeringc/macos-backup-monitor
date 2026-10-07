@@ -18,6 +18,8 @@ final class BackupModel {
     private(set) var progress: LiveProgress?
     private(set) var refreshedAt: Date?
     private(set) var startingBackup = false
+    /// Set by the menu panel to open the window on a section.
+    var requestedSection: SidebarItem?
 
     // Repository data from restic (slower; refreshed every 10 minutes and after each backup).
     private(set) var snapshots: [Snapshot] = []

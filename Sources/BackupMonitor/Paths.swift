@@ -1,7 +1,8 @@
 import Foundation
 
 /// Every file and job the app reads. They are written by the scripts in ~/.local/bin
-/// (restic-data-backup, restic-data-watchdog, restic-data-configs); the app never writes them.
+/// (restic-data-backup, restic-data-watchdog, restic-data-configs). The app only appends restore
+/// results to status.log.
 enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser
     static let logDir = home.appending(path: "Library/Logs/restic-data")

@@ -49,6 +49,18 @@ enum SnapshotRunner {
                 await capture(detail, size: CGSize(width: 1180, height: 660), titled: true, appearance: appearance,
                               to: directory.appending(path: "snapshot-detail-\(name).png"))
             }
+            if let latest = model.snapshots.first, let sample = await restoreSample(in: latest) {
+                let browser = MainWindow(initialSection: .restore).environment(model)
+                    .environment(\.restoreStart, RestoreView.Start(directory: sample.directory, selection: sample.file.id))
+                await capture(browser, size: CGSize(width: 1180, height: 660), titled: true, appearance: appearance,
+                              to: directory.appending(path: "restore-folder-\(name).png"), wait: .seconds(5))
+                for (label, items) in [("file", [sample.file]), ("folder", [sample.folder])] {
+                    let job = RestoreJob(snapshot: latest, directory: (items[0].path as NSString).deletingLastPathComponent, items: items)
+                    job.measure()
+                    await capture(RestoreSheet(job: job).environment(model), size: CGSize(width: 480, height: 10), titled: false,
+                                  appearance: appearance, to: directory.appending(path: "restore-sheet-\(label)-\(name).png"), wait: .seconds(6))
+                }
+            }
             let states: [BackupModel.Health] = [.healthy, .running, .late, .failing, .unknown]
             let icons = HStack(spacing: 18) {
                 ForEach(states, id: \.self) { state in
@@ -67,8 +79,24 @@ enum SnapshotRunner {
         exit(0)
     }
 
+    /// A real folder and a file inside it from the latest snapshot, found by walking down from
+    /// home, so no personal path is written into the source.
+    private static func restoreSample(in snapshot: Snapshot) async -> (directory: String, folder: SnapshotNode, file: SnapshotNode)? {
+        var directory = RestoreView.home
+        for _ in 0..<6 {
+            guard let nodes = try? await Restic.list(snapshot.id, directory: directory) else { return nil }
+            let folders = nodes.filter { $0.isDirectory && !$0.name.hasPrefix(".") }
+            if let file = nodes.first(where: { !$0.isDirectory && !$0.name.hasPrefix(".") }), let folder = folders.first {
+                return (directory, folder, file)
+            }
+            guard let next = folders.first else { return nil }
+            directory = next.path
+        }
+        return nil
+    }
+
     private static func capture<V: View>(_ view: V, size: CGSize, titled: Bool,
-                                         appearance: NSAppearance.Name, to url: URL) async {
+                                         appearance: NSAppearance.Name, to url: URL, wait: Duration = .milliseconds(1200)) async {
         let host = NSHostingView(rootView: view)
         let style: NSWindow.StyleMask = titled ? [.titled, .closable, .resizable, .fullSizeContentView] : [.borderless]
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
@@ -77,7 +105,7 @@ enum SnapshotRunner {
         if !titled { window.setContentSize(host.fittingSize) }
         window.setFrameOrigin(CGPoint(x: 40, y: 40))
         window.orderFrontRegardless()
-        try? await Task.sleep(for: .milliseconds(1200))
+        try? await Task.sleep(for: wait)
         let target = titled ? (window.contentView?.superview ?? host) : host
         if let rep = target.bitmapImageRepForCachingDisplay(in: target.bounds) {
             target.cacheDisplay(in: target.bounds, to: rep)

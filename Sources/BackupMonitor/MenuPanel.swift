@@ -55,19 +55,28 @@ struct MenuPanel: View {
     }
 
     private var actions: some View {
-        HStack {
-            Button {
-                Task { await model.backUpNow() }
-            } label: {
-                Label("Back Up Now", systemImage: "arrow.clockwise.circle")
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    Task { await model.backUpNow() }
+                } label: {
+                    Label("Back Up Now", systemImage: "arrow.clockwise.circle").frame(maxWidth: .infinity)
+                }
+                .disabled(model.isBackingUp || model.startingBackup)
+                Button {
+                    model.requestedSection = .restore
+                    openWindow(id: "main")
+                    NSApp.activate()
+                } label: {
+                    Label("Restore Files…", systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
+                }
+                .help("Browse a snapshot and restore files from it")
             }
-            .disabled(model.isBackingUp || model.startingBackup)
-
-            Spacer()
-
-            Button("Open Backup Monitor") {
+            Button {
                 openWindow(id: "main")
                 NSApp.activate()
+            } label: {
+                Text("Open Backup Monitor").frame(maxWidth: .infinity)
             }
             .keyboardShortcut("o")
             .buttonStyle(.borderedProminent)

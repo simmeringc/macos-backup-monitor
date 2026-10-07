@@ -31,6 +31,58 @@ enum Shell {
     }
 }
 
+extension Shell {
+    /// Runs a long command and hands each stdout line to `onLine` as it arrives. Cancelling the
+    /// calling task terminates the process.
+    static func stream(_ executable: String, _ arguments: [String],
+                       onLine: @escaping @Sendable (String) -> Void) async -> Result {
+        let handle = ProcessHandle(executable: executable, arguments: arguments)
+        return await withTaskCancellationHandler {
+            await Task.detached {
+                guard handle.start() else { return Result(status: -1, output: "", errorOutput: handle.launchError ?? "cancelled") }
+                async let errorData = Task.detached { handle.stderr.fileHandleForReading.readDataToEndOfFile() }.value
+                do {
+                    for try await line in handle.stdout.fileHandleForReading.bytes.lines { onLine(line) }
+                } catch {}
+                let errors = await errorData
+                handle.process.waitUntilExit()
+                return Result(status: handle.process.terminationStatus, output: "",
+                              errorOutput: String(decoding: errors, as: UTF8.self))
+            }.value
+        } onCancel: {
+            handle.terminate()
+        }
+    }
+
+    /// The process plus a cancelled flag, so a cancel that lands before launch still stops it.
+    private final class ProcessHandle: @unchecked Sendable {
+        let process = Process()
+        let stdout = Pipe(), stderr = Pipe()
+        private let lock = NSLock()
+        private var cancelled = false
+        private(set) var launchError: String?
+
+        init(executable: String, arguments: [String]) {
+            process.executableURL = URL(filePath: executable)
+            process.arguments = arguments
+            process.standardOutput = stdout
+            process.standardError = stderr
+        }
+
+        func start() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !cancelled else { return false }
+            do { try process.run(); return true } catch { launchError = error.localizedDescription; return false }
+        }
+
+        func terminate() {
+            lock.lock(); defer { lock.unlock() }
+            cancelled = true
+            if process.isRunning { process.terminate() }
+        }
+    }
+}
+
 /// State of one launchd job, read from `launchctl print`.
 struct JobState: Equatable {
     var loaded = false

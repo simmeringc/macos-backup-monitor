@@ -4,6 +4,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case activity = "Activity"
     case snapshots = "Snapshots"
+    case restore = "Restore"
     case storage = "Storage"
     case coverage = "Coverage"
     case schedule = "Schedule"
@@ -14,6 +15,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .overview: "gauge.with.dots.needle.67percent"
         case .activity: "list.bullet.rectangle"
         case .snapshots: "square.stack.3d.up"
+        case .restore: "clock.arrow.circlepath"
         case .storage: "externaldrive.badge.icloud"
         case .coverage: "folder.badge.gearshape"
         case .schedule: "calendar.badge.clock"
@@ -46,11 +48,15 @@ struct MainWindow: View {
             case .overview: OverviewView()
             case .activity: ActivityView()
             case .snapshots: SnapshotsView(initialSelection: initialSnapshot)
+            case .restore: RestoreView()
             case .storage: StorageView()
             case .coverage: CoverageView()
             case .schedule: ScheduleView()
             case .security: SecurityView()
             }
+        }
+        .onChange(of: model.requestedSection, initial: true) { _, requested in
+            if let requested { section = requested; model.requestedSection = nil }
         }
         .toolbar {
             ToolbarItem {

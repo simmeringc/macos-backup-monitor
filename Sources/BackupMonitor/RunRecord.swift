@@ -11,11 +11,12 @@ import Foundation
 ///   2026-10-07 16:00 SKIP previous run still going
 ///   2026-10-07 18:00 WARN no successful backup for 4h (last: Tue 10-07 14:00)
 ///   2026-10-07 18:00 ALERT No backup in 4 hours: Last good backup: Tue 10/7 14:00.
+///   2026-10-07 18:30 OK   restore 2 items from c3b67e1c to ~/Downloads/2026-10-07_restore-c3b67e1c  2408827 bytes  3s
 /// Older lines record "+<n> MB" instead of bytes; both are read.
 struct RunRecord: Identifiable, Hashable {
     enum Outcome: String { case ok = "OK", fail = "FAIL", skip = "SKIP", warn = "WARN", start = "START", alert = "ALERT" }
     enum Kind: String { case backup = "Backup", configs = "Config mirror", cleanup = "Cleanup", check = "Integrity check",
-                        watchdog = "Watchdog", alert = "Alert", size = "Repository size", other = "Other" }
+                        watchdog = "Watchdog", alert = "Alert", size = "Repository size", restore = "Restore", other = "Other" }
 
     let id: String
     let date: Date
@@ -30,7 +31,7 @@ struct RunRecord: Identifiable, Hashable {
     var count: Int?           // files mirrored, snapshots removed, files unreadable
     var interrupted = false   // a START with no result: killed by a reboot, sleep or crash
     var roundedToMB = false   // legacy lines recorded whole MB, rounded down
-    var repositoryBytes: Int64?  // daily "repository size" lines
+    var repositoryBytes: Int64?  // daily "repository size" lines; bytes restored on restore lines
 
     // MARK: Parsing
 
@@ -70,6 +71,7 @@ struct RunRecord: Identifiable, Hashable {
         }
         if detail.hasPrefix("no successful backup") { return .watchdog }
         if detail.hasPrefix("repository size") { return .size }
+        if detail.hasPrefix("restore") { return .restore }
         if detail.hasPrefix("forget+prune") { return .cleanup }
         if detail.hasPrefix("check") { return .check }
         if detail.hasPrefix("config mirror") { return .configs }
@@ -83,6 +85,7 @@ struct RunRecord: Identifiable, Hashable {
         "bytes": #"\+(\d+) bytes"#, "mb": #"\+(\d+) MB"#, "duration": #"\s(\d+)s(?:\s|$)"#,
         "mirrored": #"config mirror (\d+) files"#, "removed": #"removed (\d+) snapshots"#,
         "unreadable": #"(\d+) files unreadable"#, "size": #"repository size (\d+) bytes"#,
+        "items": #"restore (\d+) items?"#, "restored": #"\s(\d+) bytes"#,
     ].mapValues { try! NSRegularExpression(pattern: $0) }
 
     private mutating func fillNumbers() {
@@ -107,6 +110,9 @@ struct RunRecord: Identifiable, Hashable {
         case .cleanup: count = capture("removed").flatMap(Int.init)
         case .backup where outcome == .warn: count = capture("unreadable").flatMap(Int.init)
         case .size: repositoryBytes = capture("size").flatMap(Int64.init)
+        case .restore:
+            count = capture("items").flatMap(Int.init)
+            repositoryBytes = capture("restored").flatMap(Int64.init)
         default: break
         }
     }
@@ -168,6 +174,15 @@ struct RunRecord: Identifiable, Hashable {
             return "Failed" + (quoted.map { ": \($0)" } ?? "")
         case (.alert, _):
             return detail
+        case (.restore, _):
+            let items = count.map { "\($0) item\($0 == 1 ? "" : "s")" } ?? "files"
+            let snapshot = detail.range(of: "from ").map { " from " + detail[$0.upperBound...].prefix(8) } ?? ""
+            let size = repositoryBytes.map { " (\(Format.bytes($0)))" } ?? ""
+            switch outcome {
+            case .ok: return "Restored \(items)\(size)\(snapshot)" + destinationText
+            case .warn: return "Restored \(items)\(size)\(snapshot), " + (quoted ?? "with problems") + destinationText
+            default: return "Restore of \(items)\(snapshot) failed: " + (quoted ?? "unknown error")
+            }
         default:
             return detail
         }
@@ -177,6 +192,13 @@ struct RunRecord: Identifiable, Hashable {
     private var quoted: String? {
         guard let open = detail.firstIndex(of: "\""), let close = detail.lastIndex(of: "\""), open < close else { return nil }
         return String(detail[detail.index(after: open)..<close])
+    }
+
+    /// "to ~/Downloads/2026-10-07_restore-c3b67e1c" on restore lines, up to the next double space.
+    private var destinationText: String {
+        guard let start = detail.range(of: " to ") else { return "" }
+        let rest = detail[start.upperBound...]
+        return " to " + (rest.range(of: "  ").map { rest[..<$0.lowerBound] } ?? rest)
     }
 
     private var exitCode: String? { detail.hasPrefix("exit ") ? detail.split(separator: " ").dropFirst().first.map(String.init) : nil }
