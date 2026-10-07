@@ -1,0 +1,48 @@
+# Backup Monitor
+
+A native macOS menu bar app for the restic backup of this Mac to Backblaze B2. It shows the
+backup's health at a glance, explains every run, and audits the protections around it. It
+reads what the backup scripts write and asks restic and B2 directly; apart from Back Up Now
+it changes nothing.
+
+## What it shows
+
+| Section | Contents |
+|---|---|
+| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late, red failing) |
+| Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
+| Activity | Every run from `status.log`, filterable and searchable |
+| Snapshots | Every snapshot, and the files that changed versus the one before |
+| Storage & Cost | Size in B2, monthly cost estimate, uploads per day, B2 caps |
+| Schedule | The two launchd jobs, what is backed up, retention, the config mirror, open at login |
+| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain |
+
+It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
+`backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
+
+## How it fits together
+
+| Piece | Location |
+|---|---|
+| Backup scripts | `~/.local/bin/restic-data*` |
+| Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
+| Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
+| Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup) |
+| Secrets | Login Keychain; the app reads the B2 key only to ask B2 what the key may do |
+
+## Build
+
+```sh
+scripts/build-app.sh            # build, install to ~/Applications/Backup Monitor.app, launch
+scripts/build-app.sh --no-run   # build and install only
+```
+
+Requires Xcode (Swift 6) and macOS 15 or later.
+
+## Screenshots for review
+
+The app can render every screen itself, in light and dark, without Screen Recording permission:
+
+```sh
+"$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
+```

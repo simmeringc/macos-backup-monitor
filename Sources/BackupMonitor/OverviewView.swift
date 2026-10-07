@@ -1,0 +1,183 @@
+import SwiftUI
+
+struct OverviewView: View {
+    @Environment(BackupModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                statusCard
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
+                    StatCard(title: "Last backup", value: Format.relative(model.lastSuccess),
+                             detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
+                    StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
+                             detail: "Every hour, and at login", symbol: "calendar.badge.clock")
+                    StatCard(title: "Last cleanup", value: model.lastPruneDay.map(Self.day) ?? "Not yet",
+                             detail: "Keeps hourly 7 days, daily 90 days", symbol: "scissors")
+                    StatCard(title: "Last integrity check", value: model.lastCheckMonth.map(Self.month) ?? "Not yet",
+                             detail: "5% of the backup re-downloaded monthly", symbol: "checkmark.shield")
+                }
+                recentActivity
+                IconLegend(current: model.health)
+            }
+            .padding(24)
+            .frame(maxWidth: 900, alignment: .leading)
+        }
+        .navigationTitle("Overview")
+    }
+
+    private var statusCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    StatusFlame(health: model.health, height: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.health.title).font(.title2.weight(.semibold))
+                        Text(statusDetail).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                if model.isBackingUp { RunningProgress() }
+            }
+            .padding(8)
+        }
+    }
+
+    private var statusDetail: String {
+        switch model.health {
+        case .running: "Uploading changes to Backblaze B2 (\(Paths.bucket))."
+        case .healthy: "Everything in ~/data and your home folders is backed up to Backblaze B2."
+        case .late: "The last hourly backup didn't complete. The next one should catch up."
+        case .failing: model.lastBackupRun?.outcome == .fail
+            ? "The last backup failed: \(model.lastBackupRun?.detail ?? "")"
+            : "No successful backup in over 3 hours."
+        case .unknown: "The backup job hasn't written any results yet."
+        }
+    }
+
+    private var recentActivity: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Recent activity").font(.headline)
+            if model.runs.isEmpty && !model.isBackingUp {
+                Text("No runs recorded yet.").foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    if model.isBackingUp {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.blue)
+                                .symbolEffect(.rotate, isActive: true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Backup · In progress").font(.callout.weight(.medium))
+                                Text((model.runStartedAt ?? model.lastStart).map { "Started \(Format.clock($0)), \(Format.relative($0).lowercased())" } ?? "Started recently")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                        if !model.runs.isEmpty { Divider() }
+                    }
+                    ForEach(Array(model.runs.prefix(6).enumerated()), id: \.element.id) { index, run in
+                        if index > 0 { Divider() }
+                        RunRow(run: run).padding(.vertical, 6)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background(.background.secondary, in: .rect(cornerRadius: 8))
+            }
+        }
+    }
+
+    private static func day(_ value: String) -> String {
+        let parser = DateFormatter(); parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: value) else { return value }
+        return Calendar.current.isDateInToday(date) ? "Today" : date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private static func month(_ value: String) -> String {
+        let parser = DateFormatter(); parser.dateFormat = "yyyy-MM"
+        guard let date = parser.date(from: value) else { return value }
+        return date.formatted(.dateTime.month(.wide).year())
+    }
+}
+
+struct StatCard: View {
+    let title: String
+    let value: String
+    let detail: String
+    let symbol: String
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: symbol).font(.subheadline).foregroundStyle(.secondary)
+                Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+    }
+}
+
+/// One run, used by Overview and Activity.
+struct RunRow: View {
+    let run: RunRecord
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: run.outcome.symbol).foregroundStyle(run.outcome.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(run.kind.rawValue) · \(run.outcome.label)").font(.callout.weight(.medium))
+                Text(run.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(Format.clock(run.date)).font(.caption).monospacedDigit()
+                if let duration = run.duration {
+                    Text(Format.duration(duration)).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Explains the menu bar icon, using the real icon images, with the current state highlighted.
+private struct IconLegend: View {
+    let current: BackupModel.Health
+
+    private let entries: [(BackupModel.Health, String, String)] = [
+        (.healthy, "No dot", "Healthy: the last backup succeeded within 90 minutes."),
+        (.running, "Blue", "A backup is running right now."),
+        (.late, "Orange", "Late: the last successful backup was 1.5 to 3 hours ago."),
+        (.failing, "Red", "Failing: the last backup failed, or none succeeded in over 3 hours."),
+        (.unknown, "Gray", "No backups recorded yet."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Menu bar icon").font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 12) {
+                        Image(nsImage: MenuBarIcon.image(for: entry.0))
+                            .renderingMode(entry.0 == .healthy ? .template : .original)
+                            .foregroundStyle(.primary)
+                            .frame(width: 24)
+                        Text(entry.1).font(.callout.weight(.medium)).frame(width: 64, alignment: .leading)
+                        Text(entry.2).font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        if entry.0 == current {
+                            Text("Now").font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(.tint.opacity(0.15), in: .capsule)
+                                .foregroundStyle(.tint)
+                        }
+                    }
+                    .padding(.vertical, 7)
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(.background.secondary, in: .rect(cornerRadius: 8))
+        }
+    }
+}

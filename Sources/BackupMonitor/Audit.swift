@@ -1,0 +1,142 @@
+import Foundation
+
+/// One line of the Security audit: a claim about the setup and whether it held when checked.
+struct AuditItem: Identifiable {
+    enum Status { case pass, fail, warn }
+    let id: String
+    let title: String
+    let status: Status
+    let detail: String
+}
+
+/// Live checks of the protections around the backups.
+/// Nothing here changes anything; secrets are read only to ask B2 what the key may do.
+enum Audit {
+    static func run(lastBackup: RunRecord?) async -> [AuditItem] {
+        async let key = b2Checks()
+        async let pinned = Shell.run("/opt/homebrew/bin/brew", ["list", "--pinned"])
+        async let version = Restic.version()
+        async let keychain = keychainCheck()
+        var items = await key
+        items.append(fullDiskAccess(lastBackup: lastBackup))
+        let pinnedList = await pinned.output.split(separator: "\n").map(String.init)
+        let resticVersion = await version
+        items.append(AuditItem(id: "pinned", title: "restic is pinned in Homebrew",
+                               status: pinnedList.contains("restic") ? .pass : .warn,
+                               detail: pinnedList.contains("restic")
+                                   ? "restic \(resticVersion). Upgrades are deliberate: wait 14 days, re-grant Full Disk Access."
+                                   : "restic \(resticVersion) can be upgraded by a plain `brew upgrade`. Run `brew pin restic`."))
+        items.append(claudeRules())
+        items.append(await keychain)
+        return items
+    }
+
+    // MARK: B2 key and bucket
+
+    private struct Authorization: Decodable {
+        struct API: Decodable { let storageApi: Storage }
+        struct Storage: Decodable { let apiUrl: String; let allowed: Allowed }
+        struct Allowed: Decodable { let capabilities: [String]; let buckets: [Bucket]? }
+        struct Bucket: Decodable { let id: String; let name: String? }
+        let accountId: String
+        let authorizationToken: String
+        let apiInfo: API
+    }
+
+    private struct BucketList: Decodable {
+        struct Bucket: Decodable { let bucketName: String; let bucketType: String; let lifecycleRules: [Rule] }
+        struct Rule: Decodable { let daysFromHidingToDeleting: Int?; let fileNamePrefix: String }
+        let buckets: [Bucket]
+    }
+
+    private static func b2Checks() async -> [AuditItem] {
+        guard let keyID = await keychainSecret("restic-data-b2-id"),
+              let key = await keychainSecret("restic-data-b2-key") else {
+            return [AuditItem(id: "b2", title: "Backup key", status: .fail, detail: "Could not read the B2 key from Keychain.")]
+        }
+        do {
+            var request = URLRequest(url: URL(string: "https://api.backblazeb2.com/b2api/v4/b2_authorize_account")!)
+            request.setValue("Basic " + Data("\(keyID):\(key)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let auth = try JSONDecoder().decode(Authorization.self, from: data)
+            let caps = Set(auth.apiInfo.storageApi.allowed.capabilities)
+            let buckets = auth.apiInfo.storageApi.allowed.buckets?.compactMap(\.name) ?? []
+            var items = [
+                AuditItem(id: "nodelete", title: "The backup key cannot delete",
+                          status: caps.contains("deleteFiles") ? .fail : .pass,
+                          detail: "Allowed: \(caps.sorted().joined(separator: ", ")). Deletes become 'hide', which B2 keeps for the lifecycle period."),
+                AuditItem(id: "scope", title: "The backup key is limited to one bucket",
+                          status: buckets == [Paths.bucket] ? .pass : .fail,
+                          detail: buckets.isEmpty ? "The key works on every bucket." : "Only: \(buckets.joined(separator: ", ")).")
+            ]
+            items.append(await lifecycleCheck(auth: auth))
+            return items
+        } catch {
+            return [AuditItem(id: "b2", title: "Backup key", status: .warn, detail: "Could not reach B2: \(error.localizedDescription)")]
+        }
+    }
+
+    private static func lifecycleCheck(auth: Authorization) async -> AuditItem {
+        do {
+            var request = URLRequest(url: URL(string: auth.apiInfo.storageApi.apiUrl + "/b2api/v4/b2_list_buckets")!)
+            request.httpMethod = "POST"
+            request.setValue(auth.authorizationToken, forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["accountId": auth.accountId, "bucketName": Paths.bucket])
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let list = try JSONDecoder().decode(BucketList.self, from: data)
+            guard let bucket = list.buckets.first else {
+                return AuditItem(id: "lifecycle", title: "Hidden data kept 90 days", status: .warn, detail: "Bucket not found.")
+            }
+            let days = bucket.lifecycleRules.first { $0.fileNamePrefix.isEmpty }?.daysFromHidingToDeleting
+            let privateBucket = bucket.bucketType == "allPrivate"
+            return AuditItem(id: "lifecycle", title: "Hidden data kept \(days.map { "\($0)" } ?? "?") days, bucket private",
+                             status: (days ?? 0) >= 90 && privateBucket ? .pass : .warn,
+                             detail: "Lifecycle: \(days.map { "\($0) days from hide to delete" } ?? "no whole-bucket rule"). Bucket type: \(bucket.bucketType).")
+        } catch {
+            return AuditItem(id: "lifecycle", title: "Hidden data retention", status: .warn, detail: "Could not read bucket settings: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Local checks
+
+    private static func fullDiskAccess(lastBackup: RunRecord?) -> AuditItem {
+        let unreadable = lastBackup?.outcome == .fail && lastBackup?.detail.contains("exit 3") == true
+        return AuditItem(id: "fda", title: "restic can read protected folders",
+                         status: unreadable ? .fail : .pass,
+                         detail: unreadable
+                             ? "The last backup skipped unreadable files. Re-grant Full Disk Access to restic's current Homebrew path."
+                             : "The last backup read Desktop, Documents, Downloads and Photos without errors.")
+    }
+
+    private static func claudeRules() -> AuditItem {
+        let url = Paths.home.appending(path: ".claude/settings.json")
+        let deny = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any])
+            .flatMap { $0["permissions"] as? [String: Any] }
+            .flatMap { $0["deny"] as? [String] } ?? []
+        let required = ["Bash(restic-data forget*)", "Bash(restic-data prune*)", "Bash(security find-generic-password*)"]
+        let missing = required.filter { !deny.contains($0) }
+        return AuditItem(id: "claude", title: "Claude cannot prune backups or read the keys",
+                         status: missing.isEmpty ? .pass : .fail,
+                         detail: missing.isEmpty ? "\(deny.filter { $0.contains("restic") || $0.contains("security") }.count) deny rules in ~/.claude/settings.json."
+                                                 : "Missing: \(missing.joined(separator: ", ")).")
+    }
+
+    private static func keychainCheck() async -> AuditItem {
+        var missing: [String] = []
+        for name in ["restic-data-repo", "restic-data-b2-id", "restic-data-b2-key"] {
+            // Without -w, `security` reports whether the item exists but not its value.
+            if await Shell.run("/usr/bin/security", ["find-generic-password", "-s", name]).status != 0 { missing.append(name) }
+        }
+        return AuditItem(id: "keychain", title: "Backup secrets are in Keychain",
+                         status: missing.isEmpty ? .pass : .fail,
+                         detail: missing.isEmpty ? "Repository password and B2 key are stored in the login keychain, never in files."
+                                                 : "Missing: \(missing.joined(separator: ", ")).")
+    }
+
+    private static func keychainSecret(_ name: String) async -> String? {
+        let result = await Shell.run("/usr/bin/security", ["find-generic-password", "-s", name, "-w"])
+        guard result.status == 0 else { return nil }
+        let value = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}

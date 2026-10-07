@@ -1,0 +1,67 @@
+import AppKit
+import SwiftUI
+
+/// Developer tool: `BackupMonitor --snapshot <dir>` renders every screen in light and dark
+/// appearance to PNG files and quits. An app can always capture its own windows, so this
+/// needs no Screen Recording permission.
+@MainActor
+enum SnapshotRunner {
+    static var outputDirectory: URL? {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--snapshot"), index + 1 < args.count else { return nil }
+        return URL(filePath: args[index + 1])
+    }
+
+    static func run(model: BackupModel, into directory: URL) async {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        await model.refresh()
+        await model.loadRepository()
+        await model.runAudit()
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for section in SidebarItem.allCases {
+                let view = MainWindow(initialSection: section).environment(model)
+                await capture(view, size: CGSize(width: 980, height: 660), titled: true,
+                              appearance: appearance, to: directory.appending(path: "\(section.slug)-\(name).png"))
+            }
+            if let latest = model.snapshots.first {
+                let detail = MainWindow(initialSection: .snapshots, initialSnapshot: latest.id).environment(model)
+                await capture(detail, size: CGSize(width: 1180, height: 660), titled: true, appearance: appearance,
+                              to: directory.appending(path: "snapshot-detail-\(name).png"))
+            }
+            let states: [BackupModel.Health] = [.healthy, .running, .late, .failing, .unknown]
+            let icons = HStack(spacing: 18) {
+                ForEach(states, id: \.self) { state in
+                    Image(nsImage: MenuBarIcon.image(for: state)).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: 64)
+                }
+            }
+            .padding(14)
+            .background(Color(nsColor: .windowBackgroundColor))
+            await capture(icons, size: CGSize(width: 10, height: 10), titled: false, appearance: appearance,
+                          to: directory.appending(path: "menubar-icons-\(name).png"))
+            let panel = MenuPanel().environment(model).background(Color(nsColor: .windowBackgroundColor))
+            await capture(panel, size: CGSize(width: 320, height: 10), titled: false,
+                          appearance: appearance, to: directory.appending(path: "menu-\(name).png"))
+        }
+        // A developer run: exit outright rather than wait on the normal quit path.
+        exit(0)
+    }
+
+    private static func capture<V: View>(_ view: V, size: CGSize, titled: Bool,
+                                         appearance: NSAppearance.Name, to url: URL) async {
+        let host = NSHostingView(rootView: view)
+        let style: NSWindow.StyleMask = titled ? [.titled, .closable, .resizable, .fullSizeContentView] : [.borderless]
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = host
+        if !titled { window.setContentSize(host.fittingSize) }
+        window.setFrameOrigin(CGPoint(x: 40, y: 40))
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .milliseconds(1200))
+        let target = titled ? (window.contentView?.superview ?? host) : host
+        if let rep = target.bitmapImageRepForCachingDisplay(in: target.bounds) {
+            target.cacheDisplay(in: target.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.orderOut(nil)
+    }
+}

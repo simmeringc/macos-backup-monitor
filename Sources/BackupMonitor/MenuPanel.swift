@@ -1,0 +1,132 @@
+import SwiftUI
+
+/// The panel that drops down from the menu bar icon.
+struct MenuPanel: View {
+    @Environment(BackupModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if model.isBackingUp { RunningProgress() }
+            Divider()
+            facts
+            if !model.recentFailures.isEmpty { failures }
+            Divider()
+            actions
+        }
+        .padding(16)
+        .frame(width: 320)
+        .background(.ultraThickMaterial)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            StatusFlame(health: model.health, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.health.title).font(.headline)
+                Text("Last backup \(Format.relative(model.lastSuccess).lowercased())")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var facts: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+            FactRow(label: "Last backup", value: Format.clock(model.lastSuccess))
+            FactRow(label: "Next backup", value: model.isBackingUp ? "After this one" : Format.clock(model.nextRun))
+            if let run = model.lastBackupRun, run.outcome == .ok {
+                FactRow(label: "Last upload", value: run.addedMB.map { $0 == 0 ? "Nothing new" : "\($0) MB" } ?? "—")
+            }
+            FactRow(label: "Destination", value: "Backblaze B2 · \(Paths.bucket)")
+        }
+        .font(.callout)
+    }
+
+    private var failures: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Problems in the last 24 hours", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.semibold)).foregroundStyle(.red)
+            ForEach(model.recentFailures.prefix(3)) { run in
+                Text("\(Format.clock(run.date)) · \(run.summary)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack {
+            Button {
+                Task { await model.backUpNow() }
+            } label: {
+                Label("Back Up Now", systemImage: "arrow.clockwise.circle")
+            }
+            .disabled(model.isBackingUp || model.startingBackup)
+
+            Spacer()
+
+            Button("Open Backup Monitor") {
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+            .keyboardShortcut("o")
+            .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+private struct FactRow: View {
+    let label: String
+    let value: String
+    var body: some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+        }
+    }
+}
+
+/// Shown while a backup runs: live progress when the backup script reports it, otherwise an
+/// indeterminate bar (runs started before progress reporting existed write no progress file).
+struct RunningProgress: View {
+    @Environment(BackupModel.self) private var model
+
+    private var startedText: String {
+        guard let start = model.runStartedAt else { return "In progress." }
+        return "Started \(Format.clock(start)), running \(Format.duration(Date.now.timeIntervalSince(start)))."
+    }
+    var body: some View {
+        if let progress = model.progress {
+            ProgressSummary(progress: progress)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView().progressViewStyle(.linear)
+                Text(startedText + " Detailed progress starts with the next run.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Upload progress, shared by the menu panel and the Overview.
+struct ProgressSummary: View {
+    let progress: LiveProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ProgressView(value: progress.percentDone)
+            HStack {
+                Text("\(Int(progress.percentDone * 100))% · \(Format.bytes(progress.bytesDone)) of \(Format.bytes(progress.totalBytes))")
+                Spacer()
+                if let remaining = progress.secondsRemaining, remaining > 0 {
+                    Text("\(Format.duration(TimeInterval(remaining))) left")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            if let file = progress.currentFiles?.first {
+                Text(URL(filePath: file).lastPathComponent)
+                    .font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+}
