@@ -4,6 +4,20 @@ import SwiftUI
 struct ActivityView: View {
     @Environment(BackupModel.self) private var model
     @State private var filter: Filter = .all
+    @State private var range: Range = .week
+
+    enum Range: String, CaseIterable, Identifiable {
+        case today = "Today", week = "Last 7 days", month = "Last 30 days", all = "All time"
+        var id: String { rawValue }
+        var start: Date? {
+            switch self {
+            case .today: Calendar.current.startOfDay(for: .now)
+            case .week: Calendar.current.date(byAdding: .day, value: -7, to: .now)
+            case .month: Calendar.current.date(byAdding: .day, value: -30, to: .now)
+            case .all: nil
+            }
+        }
+    }
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\RunRecord.date, order: .reverse)]
 
@@ -15,6 +29,7 @@ struct ActivityView: View {
     private var rows: [RunRecord] {
         model.runs
             .filter { !$0.isBookkeeping }
+            .filter { run in range.start.map { run.date >= $0 } ?? true }
             .filter { run in
                 switch filter {
                 case .all: true
@@ -76,6 +91,13 @@ struct ActivityView: View {
         }
         .searchable(text: $search, prompt: "Search activity")
         .toolbar {
+            ToolbarItem {
+                Picker("Range", selection: $range) {
+                    ForEach(Range.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .help("How far back to show")
+            }
             ToolbarItem(placement: .principal) {
                 Picker("Show", selection: $filter) {
                     ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
@@ -84,5 +106,6 @@ struct ActivityView: View {
             }
         }
         .navigationTitle("Activity")
+        .navigationSubtitle("\(rows.count.formatted()) event\(rows.count == 1 ? "" : "s") · \(range.rawValue.lowercased())")
     }
 }

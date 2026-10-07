@@ -14,6 +14,22 @@ enum SnapshotRunner {
 
     static func run(model: BackupModel, into directory: URL) async {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if CommandLine.arguments.contains("--scale-test") {
+            let seconds = model.loadSyntheticHistory()
+            try? "parsed \(model.runs.count) records in \(String(format: "%.2f", seconds)) s\n"
+                .write(to: directory.appending(path: "scale-test.txt"), atomically: true, encoding: .utf8)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua)] {
+                for section in [SidebarItem.storage, .activity, .overview] {
+                    await capture(MainWindow(initialSection: section).environment(model), size: CGSize(width: 980, height: 1100),
+                                  titled: true, appearance: appearance, to: directory.appending(path: "scale-\(section.slug)-\(name).png"))
+                }
+            }
+            for range in StorageHistory.Range.allCases {
+                await capture(StorageHistory(range: range).padding(20).environment(model), size: CGSize(width: 760, height: 520),
+                              titled: false, appearance: .aqua, to: directory.appending(path: "scale-history-\(range.days ?? 0).png"))
+            }
+            exit(0)
+        }
         await model.refresh()
         await model.loadRepository()
         await model.runAudit()

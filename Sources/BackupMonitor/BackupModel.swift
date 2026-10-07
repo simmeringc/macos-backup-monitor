@@ -7,6 +7,8 @@ final class BackupModel {
     enum Health { case healthy, running, late, failing, unknown }
 
     private(set) var runs: [RunRecord] = []
+    private var parsedLines: [RunRecord] = []
+    private var statusSignature: String?
     private(set) var lastSuccess: Date?
     private(set) var lastStart: Date?
     private(set) var lastCheckMonth: String?
@@ -47,7 +49,6 @@ final class BackupModel {
     }
 
     func refresh() async {
-        let statusText = (try? String(contentsOf: Paths.statusLog, encoding: .utf8)) ?? ""
         lastSuccess = Self.readEpoch(Paths.lastSuccess)
         lastStart = Self.readEpoch(Paths.lastStart)
         lastCheckMonth = Self.readText(Paths.lastCheck)
@@ -55,7 +56,15 @@ final class BackupModel {
         watchdogJob = await JobState.read(label: Paths.watchdogJob)
         let wasBackingUp = isBackingUp
         backupJob = await JobState.read(label: Paths.backupJob)
-        runs = RunRecord.parse(statusText, backupRunning: isBackingUp).reversed()
+        // status.log only changes a few times an hour; parse it only then.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: Paths.statusLog.path(percentEncoded: false))
+        let signature = "\((attributes?[.size] as? Int) ?? -1)-\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        if signature != statusSignature && statusSignature != "synthetic" {
+            let text = (try? String(contentsOf: Paths.statusLog, encoding: .utf8)) ?? ""
+            parsedLines = await Task.detached { RunRecord.parseLines(text) }.value
+            statusSignature = signature
+        }
+        runs = RunRecord.markInterrupted(parsedLines, backupRunning: isBackingUp).reversed()
         progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun) : nil
         runStartedAt = isBackingUp ? await Self.resticStartTime() : nil
         diskFree = (try? Paths.home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -131,6 +140,41 @@ final class BackupModel {
         try? await Task.sleep(for: .seconds(2))
         await refresh()
         startingBackup = false
+    }
+
+    /// Developer scale test (`--snapshot <dir> --scale-test`): replaces the log with two years of
+    /// synthetic hourly history so charts and tables can be checked at the size they will reach.
+    func loadSyntheticHistory() -> TimeInterval {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        var lines: [String] = []
+        var generator = SystemRandomNumberGenerator()
+        let hours = 2 * 365 * 24
+        let start = Date.now.addingTimeInterval(-Double(hours) * 3600)
+        for hour in 0..<hours {
+            let date = start.addingTimeInterval(Double(hour) * 3600)
+            let stamp = formatter.string(from: date)
+            lines.append("\(stamp) START backup 13 folders")
+            if hour % 997 == 0 {
+                lines.append("\(stamp) FAIL exit 1  no snapshot  \"unable to open repository\"")
+                lines.append("\(stamp) ALERT Backup failed: unable to open repository.")
+                continue
+            }
+            let bytes = Int64(pow(10, Double.random(in: 4...9, using: &generator)))
+            lines.append("\(stamp) OK   snapshot \(String(format: "%08x", hour))  \(hour % 40) new, \(hour % 90) changed  +\(bytes) bytes  \(60 + hour % 120)s")
+            if hour % 24 == 3 {
+                let size = Int64(1.5e12 + Double(hour) / Double(hours) * 1.1e12)
+                lines.append("\(stamp) OK   forget+prune  removed \(hour % 5) snapshots  40s")
+                lines.append("\(stamp) OK   repository size \(size) bytes")
+            }
+        }
+        let clock = ContinuousClock.now
+        parsedLines = RunRecord.parseLines(lines.joined(separator: "\n"))
+        runs = RunRecord.markInterrupted(parsedLines, backupRunning: false).reversed()
+        statusSignature = "synthetic"
+        let elapsed = ContinuousClock.now - clock
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     }
 
     private static func resticStartTime() async -> Date? {

@@ -4,7 +4,7 @@ import SwiftUI
 struct SecurityView: View {
     @Environment(BackupModel.self) private var model
 
-    private var checks: [RunRecord] { model.runs.filter { $0.kind == .check } }
+    private var checks: [RunRecord] { Array(model.runs.filter { $0.kind == .check }.prefix(12)) }
 
     var body: some View {
         Form {

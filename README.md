@@ -11,9 +11,9 @@ it changes nothing.
 |---|---|
 | Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late, red failing) |
 | Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
-| Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent |
+| Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent; filter by today, 7 days, 30 days or all time |
 | Snapshots | Every snapshot, and the files that changed versus the one before |
-| Storage | Size in B2, monthly cost estimate, uploads per day, B2 caps |
+| Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), B2 caps |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, via config mirror, not backed up (judged against the latest snapshot) |
 | Schedule | The two launchd jobs, retention, the config mirror, open at login |
 | Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain |
@@ -48,3 +48,6 @@ The app can render every screen itself, in light and dark, without Screen Record
 ```sh
 "$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
 ```
+
+Add `--scale-test` to render Storage, Activity and every history range from two years of
+synthetic hourly history instead of the real log, and to time parsing it (`scale-test.txt`).

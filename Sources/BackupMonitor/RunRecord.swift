@@ -15,7 +15,7 @@ import Foundation
 struct RunRecord: Identifiable, Hashable {
     enum Outcome: String { case ok = "OK", fail = "FAIL", skip = "SKIP", warn = "WARN", start = "START", alert = "ALERT" }
     enum Kind: String { case backup = "Backup", configs = "Config mirror", cleanup = "Cleanup", check = "Integrity check",
-                        watchdog = "Watchdog", alert = "Alert", other = "Other" }
+                        watchdog = "Watchdog", alert = "Alert", size = "Repository size", other = "Other" }
 
     let id: String
     let date: Date
@@ -30,12 +30,18 @@ struct RunRecord: Identifiable, Hashable {
     var count: Int?           // files mirrored, snapshots removed, files unreadable
     var interrupted = false   // a START with no result: killed by a reboot, sleep or crash
     var roundedToMB = false   // legacy lines recorded whole MB, rounded down
+    var repositoryBytes: Int64?  // daily "repository size" lines
 
     // MARK: Parsing
 
     /// Parses status.log oldest-first and adds an "Interrupted" record for every backup that
     /// started but never reported a result (except the one running now).
     static func parse(_ text: String, backupRunning: Bool) -> [RunRecord] {
+        markInterrupted(parseLines(text), backupRunning: backupRunning)
+    }
+
+    /// The expensive part, cached by the model until status.log changes.
+    static func parseLines(_ text: String) -> [RunRecord] {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -52,7 +58,7 @@ struct RunRecord: Identifiable, Hashable {
             record.fillNumbers()
             records.append(record)
         }
-        return markInterrupted(records, backupRunning: backupRunning)
+        return records
     }
 
     private static func kind(of detail: String, outcome: Outcome) -> Kind {
@@ -63,6 +69,7 @@ struct RunRecord: Identifiable, Hashable {
         default: break
         }
         if detail.hasPrefix("no successful backup") { return .watchdog }
+        if detail.hasPrefix("repository size") { return .size }
         if detail.hasPrefix("forget+prune") { return .cleanup }
         if detail.hasPrefix("check") { return .check }
         if detail.hasPrefix("config mirror") { return .configs }
@@ -70,34 +77,43 @@ struct RunRecord: Identifiable, Hashable {
         return .other
     }
 
+    /// Compiled once: status.log grows by roughly 26,000 lines a year.
+    private static let patterns: [String: NSRegularExpression] = [
+        "snapshot": #"snapshot ([0-9a-f]{8})"#, "new": #"(\d+) new"#, "changed": #"(\d+) changed"#,
+        "bytes": #"\+(\d+) bytes"#, "mb": #"\+(\d+) MB"#, "duration": #"\s(\d+)s(?:\s|$)"#,
+        "mirrored": #"config mirror (\d+) files"#, "removed": #"removed (\d+) snapshots"#,
+        "unreadable": #"(\d+) files unreadable"#, "size": #"repository size (\d+) bytes"#,
+    ].mapValues { try! NSRegularExpression(pattern: $0) }
+
     private mutating func fillNumbers() {
-        func capture(_ pattern: String) -> String? {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)),
-                  let range = Range(match.range(at: 1), in: detail) else { return nil }
-            return String(detail[range])
+        let text = detail
+        func capture(_ name: String) -> String? {
+            guard let match = Self.patterns[name]?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else { return nil }
+            return String(text[range])
         }
-        snapshot = capture(#"snapshot ([0-9a-f]{8})"#)
-        newFiles = capture(#"(\d+) new"#).flatMap(Int.init)
-        changedFiles = capture(#"(\d+) changed"#).flatMap(Int.init)
-        if let bytes = capture(#"\+(\d+) bytes"#).flatMap(Int64.init) {
+        snapshot = capture("snapshot")
+        newFiles = capture("new").flatMap(Int.init)
+        changedFiles = capture("changed").flatMap(Int.init)
+        if let bytes = capture("bytes").flatMap(Int64.init) {
             uploadedBytes = bytes
-        } else if let mb = capture(#"\+(\d+) MB"#).flatMap(Int64.init) {
+        } else if let mb = capture("mb").flatMap(Int64.init) {
             uploadedBytes = mb * 1_000_000
             roundedToMB = true
         }
-        duration = capture(#"\s(\d+)s(?:\s|$)"#).flatMap(Double.init)
+        duration = capture("duration").flatMap(Double.init)
         switch kind {
-        case .configs: count = capture(#"config mirror (\d+) files"#).flatMap(Int.init)
-        case .cleanup: count = capture(#"removed (\d+) snapshots"#).flatMap(Int.init)
-        case .backup where outcome == .warn: count = capture(#"(\d+) files unreadable"#).flatMap(Int.init)
+        case .configs: count = capture("mirrored").flatMap(Int.init)
+        case .cleanup: count = capture("removed").flatMap(Int.init)
+        case .backup where outcome == .warn: count = capture("unreadable").flatMap(Int.init)
+        case .size: repositoryBytes = capture("size").flatMap(Int64.init)
         default: break
         }
     }
 
     /// A START needs a backup result (OK, WARN or FAIL) before the next START. Without one,
     /// the run was killed; the last START is still in progress if the job is running.
-    private static func markInterrupted(_ records: [RunRecord], backupRunning: Bool) -> [RunRecord] {
+    static func markInterrupted(_ records: [RunRecord], backupRunning: Bool) -> [RunRecord] {
         var result: [RunRecord] = []
         var openStart: RunRecord?
         for var record in records {
@@ -172,5 +188,5 @@ struct RunRecord: Identifiable, Hashable {
     }
 
     /// Hidden from the Activity table by default: each START is shown through its result row.
-    var isBookkeeping: Bool { outcome == .start }
+    var isBookkeeping: Bool { outcome == .start || kind == .size }
 }
