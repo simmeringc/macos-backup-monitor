@@ -54,7 +54,7 @@ struct OverviewView: View {
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
             : "The last backup was saved, but some files couldn't be read."
-        case .late: "The last hourly backup didn't complete. The next one should catch up."
+        case .late: "No backup has finished in over 1.5 hours. The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail
             ? "The last backup failed: \(model.lastBackupRun?.summary ?? "")"
             : "No successful backup in over 3 hours."

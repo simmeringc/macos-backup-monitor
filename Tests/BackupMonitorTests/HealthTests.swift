@@ -88,6 +88,9 @@ import Testing
         let bare = try run("2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s")
         let io = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: read ~/disk.img: input/output error""#)
         let seeLog = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "2 files unreadable: see restic-2026-10.log""#)
+        // A long reason is logged as "…" plus its end, which keeps the error kind.
+        let cut = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: …tainers/group.com.example.app/Library/Application Support/very-long-file-name.db: operation not permitted""#)
+        #expect(Audit.blockedByPrivacy(cut))
         #expect(Audit.blockedByPrivacy(tcc) && Audit.blockedByPrivacy(bare) && Audit.blockedByPrivacy(seeLog))
         // The script logs a privacy error first when there is one, so another named reason rules it out.
         #expect(!Audit.blockedByPrivacy(mode000) && !Audit.blockedByPrivacy(vanished) && !Audit.blockedByPrivacy(io))

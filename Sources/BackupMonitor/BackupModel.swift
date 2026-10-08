@@ -66,7 +66,8 @@ final class BackupModel {
         let attributes = try? FileManager.default.attributesOfItem(atPath: Paths.statusLog.path(percentEncoded: false))
         let signature = "\((attributes?[.size] as? Int) ?? -1)-\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
         if signature != statusSignature && statusSignature != "synthetic" {
-            let text = (try? String(contentsOf: Paths.statusLog, encoding: .utf8)) ?? ""
+            // Lossy decode: one malformed byte must not hide every run.
+            let text = (try? Data(contentsOf: Paths.statusLog)).map { String(decoding: $0, as: UTF8.self) } ?? ""
             parsedLines = await Task.detached { RunRecord.parseLines(text) }.value
             statusSignature = signature
         }
