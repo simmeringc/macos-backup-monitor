@@ -42,7 +42,7 @@ struct BackupScript: Identifiable, Sendable {
     static let backupJob: [BackupScript] = [
         plist(Paths.backupJob, "Every hour", "Tells launchd to run restic-data-backup every hour and at login."),
         script("restic-data-backup", "Every hour",
-               "Mirrors config files and backs up the folders in backup-paths, skipping rebuildable folders. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
+               "Mirrors config files and backs up the folders in backup-paths (or the whole home folder), skipping what the excludes file lists. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
         setting("backup-paths", "The folders the backup includes, one per line. Coverage reads it too."),
         setting("excludes", "Rebuildable folders the backup skips, such as node_modules and .venv. Folders marked with CACHEDIR.TAG by their build tool are skipped as well. Coverage shows both."),

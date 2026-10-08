@@ -17,9 +17,9 @@ enum Paths {
     static let runningLock = logDir.appending(path: ".running")
 
     static let resticWrapper = home.appending(path: ".local/bin/restic-data")
-    /// Shared with restic-data-backup: the folders the backup includes.
+    /// Shared with restic-data-backup: the folders the backup includes ("." is the whole home folder).
     static let backupPathsFile = home.appending(path: ".config/restic-data/backup-paths")
-    /// Shared with restic-data-backup: rebuildable folder names the backup skips.
+    /// Shared with restic-data-backup: the restic patterns the backup skips.
     static let excludesFile = home.appending(path: ".config/restic-data/excludes")
 
     static let backupJob = "com.simmeringc.restic-data-backup"
