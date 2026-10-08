@@ -44,15 +44,16 @@ struct RestoreView: View {
                         Image(nsImage: icon(for: node)).resizable().frame(width: 16, height: 16)
                     }
                 }
-                .width(min: 200, ideal: 360)
+                .width(min: 160)
                 TableColumn("Size", value: \.sortSize) { node in
                     Text(node.isDirectory ? "—" : Format.bytes(node.size)).monospacedDigit().foregroundStyle(.secondary)
                 }
-                .width(min: 70, ideal: 90)
+                .width(min: 60, ideal: 70, max: 90)
                 TableColumn("Modified", value: \.mtime) { node in
-                    Text(node.mtime.formatted(date: .abbreviated, time: .shortened)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(node.mtime.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()))
+                        .monospacedDigit().foregroundStyle(.secondary)
                 }
-                .width(min: 130, ideal: 160)
+                .width(min: 150, ideal: 160, max: 190)
             }
             .contextMenu(forSelectionType: SnapshotNode.ID.self) { ids in
                 if !ids.isEmpty {
@@ -65,30 +66,23 @@ struct RestoreView: View {
             }
             .overlay { overlay }
         }
-        .inspector(isPresented: .constant(selectedNodes.count == 1)) {
-            if let node = selectedNodes.first, let snapshot {
-                RestoreInspector(node: node, snapshot: snapshot) { version in
-                    // That version's size and date, not the one shown in the browser.
-                    let item = SnapshotNode(name: node.name, type: node.type, path: node.path, size: version.size, mtime: version.modified)
-                    model.restoreJob = RestoreJob(snapshot: version.newest, directory: directory, items: [item])
-                } restore: {
-                    beginRestore(selection)
+        // Always open, so the table keeps its width; it shows the snapshot when nothing is selected.
+        .inspector(isPresented: .constant(true)) {
+            Group {
+                if let snapshot {
+                    RestoreInspector(snapshot: snapshot, isLatest: snapshot.id == model.snapshots.first?.id,
+                                     directory: directory, items: selectedNodes) { items, source, measured in
+                        model.restoreJob = RestoreJob(snapshot: source, directory: directory, items: items, measured: measured)
+                    }
+                } else {
+                    Color.clear
                 }
-                .inspectorColumnWidth(min: 280, ideal: 320)
             }
+            .inspectorColumnWidth(min: 280, ideal: 320)
         }
         .searchable(text: $search, placement: .toolbar, prompt: "Filter this folder")
         .toolbar {
             ToolbarItem { SnapshotMenu(selection: $snapshotID) }
-            ToolbarItem {
-                Button {
-                    beginRestore(selection)
-                } label: {
-                    Label("Restore…", systemImage: "arrow.down.doc")
-                }
-                .disabled(selection.isEmpty)
-                .help(selection.isEmpty ? "Select files or folders to restore" : "Restore the selected items")
-            }
         }
         .sheet(item: Binding(get: { model.restoreJob }, set: { model.restoreJob = $0 })) { job in RestoreSheet(job: job) }
         .task(id: "\(snapshot?.id ?? "")|\(directory)") { await load() }
@@ -96,7 +90,8 @@ struct RestoreView: View {
             if let start { directory = start.directory }
         }
         .navigationTitle("Restore")
-        .navigationSubtitle(snapshot.map { "Snapshot \($0.shortID) · \($0.time.formatted(date: .abbreviated, time: .shortened))" } ?? "")
+        .navigationSubtitle(snapshot.map { $0.id == model.snapshots.first?.id ? "Latest snapshot · \($0.shortID)"
+                                                                             : "Snapshot from \(Format.relative($0.time).lowercased()) · \($0.shortID)" } ?? "")
     }
 
     @ViewBuilder private var overlay: some View {
@@ -270,69 +265,211 @@ private struct SnapshotMenu: View {
     }
 }
 
-/// Details of the selected item and, for a file, its versions across every snapshot.
+/// The slide-out: the snapshot when nothing is selected, otherwise the selection, its size and, for
+/// a single file, its versions. The one Restore button sits pinned at the bottom.
 private struct RestoreInspector: View {
     @Environment(BackupModel.self) private var model
-    let node: SnapshotNode
     let snapshot: Snapshot
-    let restoreVersion: (FileVersion) -> Void
-    let restore: () -> Void
+    let isLatest: Bool
+    let directory: String
+    let items: [SnapshotNode]
+    /// Restore these items from this snapshot; the size is passed on when already measured.
+    let restore: ([SnapshotNode], Snapshot, (files: Int, bytes: Int64)?) -> Void
 
+    @State private var size: (files: Int, bytes: Int64)?
+    @State private var measureError: String?
     @State private var versions: [FileVersion] = []
     @State private var checked = 0
     @State private var searching = false
     @State private var searched = false
     @State private var searchTask: Task<Void, Never>?
 
+    private var key: String { snapshot.id + "|" + items.map(\.id).joined(separator: "|") }
+    private var single: SnapshotNode? { items.count == 1 ? items[0] : nil }
+
     var body: some View {
         List {
-            Section {
-                LabeledContent("Kind", value: node.isDirectory ? "Folder" : "File")
-                if !node.isDirectory { LabeledContent("Size", value: Format.bytes(node.size)) }
-                LabeledContent("Modified", value: node.mtime.formatted(date: .abbreviated, time: .shortened))
-                LabeledContent("Location") {
-                    Text(((node.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
-                        .lineLimit(2).truncationMode(.head).textSelection(.enabled)
-                }
-                Button("Restore…", action: restore)
-            } header: {
-                Text(node.name).lineLimit(2)
-            }
-            if !node.isDirectory {
-                Section {
-                    if !searched && !searching {
-                        Button("Find Versions") { searchTask = Task { await search() } }
-                        Text("Checks all \(model.snapshots.count) snapshots for other versions of this file. Uses restic's local cache, so it downloads almost nothing.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if searching {
-                        HStack {
-                            ProgressView(value: Double(checked), total: Double(max(model.snapshots.count, 1)))
-                            Text("\(checked) of \(model.snapshots.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(versions) { version in
-                        VersionRow(version: version, isCurrent: version.snapshots.contains { $0.id == snapshot.id }) {
-                            restoreVersion(version)
-                        }
-                    }
-                    if searched && versions.count == 1 {
-                        Text("This file is the same in every snapshot that has it.").font(.caption).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text(versions.isEmpty ? "Versions" : "\(versions.count) version\(versions.count == 1 ? "" : "s")")
-                }
+            if items.isEmpty {
+                snapshotSection
+            } else if let node = single {
+                itemSection(node)
+                if !node.isDirectory { versionsSection(node) }
+            } else {
+                selectionSection
             }
         }
-        .task(id: node.id) {
-            // A search for the previous file must not fill in this one.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !items.isEmpty { actionBar }
+        }
+        .task(id: key) {
             searchTask?.cancel()
             versions = []; checked = 0; searching = false; searched = false
+            await measure()
         }
         .onDisappear { searchTask?.cancel() }
     }
 
-    private func search() async {
+    // MARK: Sections
+
+    @ViewBuilder private var snapshotSection: some View {
+        Section {
+            LabeledContent("Taken", value: snapshot.time.formatted(date: .abbreviated, time: .shortened))
+            LabeledContent("Folders", value: "\(snapshot.paths.count)")
+            if let summary = snapshot.summary {
+                LabeledContent("Files", value: summary.totalFilesProcessed.formatted())
+                LabeledContent("Size of files", value: Format.bytes(summary.totalBytesProcessed))
+            }
+        } header: {
+            Text(isLatest ? "Latest snapshot · \(snapshot.shortID)" : "Snapshot \(snapshot.shortID)")
+        }
+        Section {
+            Label("Select files or folders to restore them.", systemImage: "cursorarrow.click")
+            Label("Double-click a folder to open it.", systemImage: "folder")
+            Label("Pick an older snapshot from the toolbar to go back in time.", systemImage: "clock.arrow.circlepath")
+        } header: {
+            Text("How to restore")
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    private func itemSection(_ node: SnapshotNode) -> some View {
+        Section {
+            LabeledContent("Kind", value: node.isDirectory ? "Folder" : "File")
+            LabeledContent("Size") { sizeText }
+            LabeledContent("Modified", value: node.mtime.formatted(date: .abbreviated, time: .shortened))
+            LabeledContent("Location") {
+                Text(location(of: node)).lineLimit(2).truncationMode(.head).textSelection(.enabled)
+            }
+        } header: {
+            Label {
+                Text(node.name).lineLimit(2)
+            } icon: {
+                Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var selectionSection: some View {
+        Section {
+            LabeledContent("Size") { sizeText }
+            ForEach(items.prefix(8)) { node in
+                Label(node.name, systemImage: node.isDirectory ? "folder" : "doc").lineLimit(1)
+            }
+            if items.count > 8 {
+                Text("and \(items.count - 8) more").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("\(items.count) items selected")
+        }
+    }
+
+    private func versionsSection(_ node: SnapshotNode) -> some View {
+        Section {
+            if !searched && !searching {
+                Button("Find Versions") { searchTask = Task { await search(node) } }
+                Text("Checks all \(model.snapshots.count) snapshots for other versions of this file. Uses restic's local cache, so it downloads almost nothing.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if searching {
+                HStack {
+                    ProgressView(value: Double(checked), total: Double(max(model.snapshots.count, 1)))
+                    Text("\(checked) of \(model.snapshots.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            ForEach(versions) { version in
+                VersionRow(version: version, isCurrent: version.snapshots.contains { $0.id == snapshot.id }) {
+                    // That version's size and date, not the one shown in the browser.
+                    let item = SnapshotNode(name: node.name, type: node.type, path: node.path, size: version.size, mtime: version.modified)
+                    restore([item], version.newest, (1, version.size))
+                }
+            }
+            if searched && versions.count == 1 {
+                Text("This file is the same in every snapshot that has it.").font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(versions.isEmpty ? "Versions" : "\(versions.count) version\(versions.count == 1 ? "" : "s")")
+        }
+    }
+
+    // MARK: Action bar
+
+    private var actionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "folder").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Downloads/\(destinationName)").font(.callout).lineLimit(1).truncationMode(.middle)
+                    Text("A new folder, so nothing on this Mac is overwritten.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            Button {
+                restore(items, snapshot, size)
+            } label: {
+                Text(single.map { "Restore “\($0.name)”…" } ?? "Restore \(items.count) Items…")
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut("r")
+            .help("Restore (⌘R)")
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+        }
+        .background(.bar)
+    }
+
+    private var destinationName: String {
+        RestoreJob.defaultDestination(for: snapshot, in: Paths.home.appending(path: "Downloads")).lastPathComponent
+    }
+
+    // MARK: Size
+
+    @ViewBuilder private var sizeText: some View {
+        if let size {
+            Text(items.allSatisfy { !$0.isDirectory } && items.count == 1
+                 ? Format.bytes(size.bytes)
+                 : "\(Format.bytes(size.bytes)) in \(size.files.formatted()) file\(size.files == 1 ? "" : "s")")
+                .monospacedDigit()
+        } else if let measureError {
+            Text(measureError).foregroundStyle(.red).font(.caption)
+        } else {
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Measuring…").foregroundStyle(.secondary) }
+        }
+    }
+
+    /// Files add their own size; folders are counted from the snapshot listing (local cache).
+    private func measure() async {
+        size = nil
+        measureError = nil
+        guard !items.isEmpty else { return }
+        var files = 0
+        var bytes: Int64 = 0
+        for item in items {
+            if item.isDirectory {
+                do {
+                    let result = try await Restic.measure(snapshot.id, path: item.path) { _, _ in }
+                    files += result.files
+                    bytes += result.bytes
+                } catch {
+                    if !Task.isCancelled { measureError = "Couldn't measure: \(error.localizedDescription)" }
+                    return
+                }
+            } else {
+                files += 1
+                bytes += item.size ?? 0
+            }
+            if Task.isCancelled { return }
+        }
+        size = (files, bytes)
+    }
+
+    private func search(_ node: SnapshotNode) async {
         searching = true
         await VersionSearch.run(path: node.path, in: model.snapshots) { count, found in
             guard !Task.isCancelled else { return }
@@ -342,6 +479,11 @@ private struct RestoreInspector: View {
         guard !Task.isCancelled else { return }
         searching = false
         searched = true
+    }
+
+    private func location(of node: SnapshotNode) -> String {
+        let parent = (node.path as NSString).deletingLastPathComponent
+        return parent == RestoreView.home ? "Home" : (parent as NSString).abbreviatingWithTildeInPath
     }
 }
 

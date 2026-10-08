@@ -137,11 +137,17 @@ final class RestoreJob: Identifiable {
     private var startedAt = Date.now
     private var task: Task<Void, Never>?
 
-    init(snapshot: Snapshot, directory: String, items: [SnapshotNode]) {
+    /// `measured` skips measuring again when the size is already known.
+    init(snapshot: Snapshot, directory: String, items: [SnapshotNode], measured: (files: Int, bytes: Int64)? = nil) {
         self.snapshot = snapshot
         self.directory = directory
         self.items = items
         destination = Self.defaultDestination(for: snapshot, in: Paths.home.appending(path: "Downloads"))
+        if let measured {
+            files = measured.files
+            bytes = measured.bytes
+            phase = .ready
+        }
     }
 
     var title: String {
