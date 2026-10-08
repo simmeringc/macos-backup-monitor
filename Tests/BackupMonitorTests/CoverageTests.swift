@@ -231,9 +231,10 @@ import Testing
         $HOME/**/node_modules
         !$HOME/Applications
 
-        # Skipped: app data
-        $HOME/Library/*
-        !$HOME/Library/Logs
+        # Skipped: cache
+        $HOME/Library/**/Caches
+
+        # Skipped: logs
         $HOME/Library/Logs/*
         !$HOME/Library/Logs/restic-data
 
@@ -271,9 +272,14 @@ import Testing
         let (tree, rules) = try wholeHome(fixture)
         let library = BackupTreeNode.loadChildren(of: try child(tree, "Library"), rules: rules)
         let byName = Dictionary(uniqueKeysWithValues: library.map { ($0.name, $0) })
-        #expect(byName["Caches"]?.coverage == .excluded && byName["Caches"]?.detail == "App data")
+        #expect(byName["Caches"]?.coverage == .excluded && byName["Caches"]?.detail == "Cache")
         #expect(byName["Caches"]?.changesFromParent == true)
-        #expect(byName["Fonts"]?.coverage == .mirrored)   // skipped by restic, still in the config mirror
+        #expect(byName["Fonts"]?.coverage == .backedUp && byName["Fonts"]?.changesFromParent == false)
+        // Caches inside app containers are skipped too; app data and mail are not.
+        let lib = fixture.home.appending(path: "Library")
+        #expect(rules.reason(for: lib.appending(path: "Containers/com.app/Data/Library/Caches")) == "Cache")
+        #expect(rules.reason(for: lib.appending(path: "Messages/chat.db"), isDirectory: false) == nil)
+        #expect(rules.reason(for: lib.appending(path: "Application Support/App/state.json"), isDirectory: false) == nil)
         let logs = try #require(byName["Logs"])
         #expect(logs.coverage == .partial && logs.inherits == .backedUp)
         let inLogs = BackupTreeNode.loadChildren(of: logs, rules: rules)

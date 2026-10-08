@@ -72,9 +72,6 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                 : BackupTreeNode(id: "home/\(entry.name)", name: entry.name, coverage: status(of: entry.name),
                                  url: url, isFile: !entry.isDirectory)
             if entry.name == "data" { node.detail = "Everything else in your data folder" }
-            if entry.name == "Library", node.coverage == .partial {
-                node.detail = "Most of it is skipped (see inside); fonts and launch agents are also copied via the config mirror"
-            }
             return node
         }
         children.append(wholeHome ? directHiddenItems(in: homeURL, mirror: mirror, direct: direct)
