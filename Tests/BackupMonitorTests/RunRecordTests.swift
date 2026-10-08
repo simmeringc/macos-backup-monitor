@@ -158,3 +158,31 @@ import Testing
         #expect(B2Caps.downloadedToday(runs: [restore, old, check], storedBytes: 2_000_000) == 1_000 + 100_000)
     }
 }
+
+/// Coverage must show exactly what restic-data-backup skips.
+@Suite struct SkipRules {
+    private let rules = ExcludeRules(named: [(root: "/Users/me/data", name: "node_modules"),
+                                             (root: "/Users/me/data", name: ".venv")])
+
+    @Test func namedFoldersInsideTheirRoot() {
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/app/node_modules")) != nil)
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/py/.venv")) != nil)
+    }
+
+    @Test func sameNameElsewhereIsKept() {
+        #expect(rules.reason(for: URL(filePath: "/Users/me/Applications/Some.app/Contents/Resources/node_modules")) == nil)
+        #expect(rules.reason(for: URL(filePath: "/Users/me/database/node_modules")) == nil)
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/build")) == nil)
+    }
+
+    @Test func cacheMarkerIsSkipped() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skip-rules-\(UUID().uuidString)")
+        let marked = folder.appending(path: "target"), plain = folder.appending(path: "notes")
+        try FileManager.default.createDirectory(at: marked, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("Signature: 8a477f597d28d172789f06886806bc55".utf8).write(to: marked.appending(path: "CACHEDIR.TAG"))
+        #expect(ExcludeRules(named: []).reason(for: marked) != nil)
+        #expect(ExcludeRules(named: []).reason(for: plain) == nil)
+    }
+}
