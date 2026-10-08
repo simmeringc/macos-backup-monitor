@@ -241,6 +241,9 @@ import Testing
         # Skipped: downloads
         $HOME/.hermit
         $HOME/.claude/sessions
+
+        # Skipped: Claude desktop's VM disk image, rebuilt by the app and churns every run
+        $HOME/Library/Application Support/Claude/vm_bundles
         """
 
     private func wholeHome(_ fixture: Fixture, snapshot: Set<String>? = nil) throws -> (BackupTreeNode, ExcludeRules) {
@@ -280,6 +283,11 @@ import Testing
         #expect(rules.reason(for: lib.appending(path: "Containers/com.app/Data/Library/Caches")) == "Cache")
         #expect(rules.reason(for: lib.appending(path: "Messages/chat.db"), isDirectory: false) == nil)
         #expect(rules.reason(for: lib.appending(path: "Application Support/App/state.json"), isDirectory: false) == nil)
+        // The desktop app's VM disk is skipped as junk; the rest of its app data is kept.
+        let vmDisk = "Claude desktop's VM disk image, rebuilt by the app and churns every run"
+        #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/vm_bundles")) == vmDisk)
+        #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/vm_bundles/claudevm.bundle/rootfs.img"), isDirectory: false) == vmDisk)
+        #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/config.json"), isDirectory: false) == nil)
         let logs = try #require(byName["Logs"])
         #expect(logs.coverage == .partial && logs.inherits == .backedUp)
         let inLogs = BackupTreeNode.loadChildren(of: logs, rules: rules)
