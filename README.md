@@ -27,6 +27,7 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 | Piece | Location |
 |---|---|
 | Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`, described in Schedule) |
+| Config mirror | `restic-data-configs` copies selected hidden files into `~/data/config-mirror/devices/<this Mac>/live/home`, dropping the leading dot of each top-level name (`~/.claude` is `home/claude`); it never deletes `home/hermit-bot` |
 | Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
 | Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage |
 | Folders skipped | Rebuildable tool output: folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus names in `~/.config/restic-data/excludes` (node_modules, .venv and similar, only inside data, Desktop, Documents and Downloads); Coverage shows them as "Skipped: rebuildable" |
@@ -99,8 +100,13 @@ key** (key ID and key), plus the Backblaze account login.
 5. **Bring back the setup** from the config mirror,
    `~/data/config-mirror/devices/<this Mac>/live`:
    - `brew bundle --file <mirror>/Brewfile` reinstalls the apps, then `brew pin restic`.
-   - Copy `<mirror>/home/.local/bin/restic-data*` to `~/.local/bin`, `<mirror>/home/.config/restic-data`
-     to `~/.config`, and the two `com.simmeringc.restic-data-*.plist` files to `~/Library/LaunchAgents`.
+   - Copy `<mirror>/home/local/bin/restic-data*` to `~/.local/bin`, `<mirror>/home/config/restic-data`
+     to `~/.config`, and the two `com.simmeringc.restic-data-*.plist` files from
+     `<mirror>/home/Library/LaunchAgents` to `~/Library/LaunchAgents`.
+   - Top-level names in `<mirror>/home` have no leading dot, so nothing in `~/data` is hidden: put
+     the dot back when restoring (`home/zshrc` is `~/.zshrc`, `home/claude` is `~/.claude`,
+     `home/config` is `~/.config`). Names inside those folders keep their dots. `home/Library`
+     is `~/Library`. `home/hermit-bot` holds a bot's skills and is not a home folder.
 6. **Make a new backup key** that cannot delete, and store it with the password in Keychain
    (each `security` command asks for the value):
 
