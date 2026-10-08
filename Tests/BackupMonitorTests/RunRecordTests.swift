@@ -30,6 +30,18 @@ import Testing
         #expect(run.summary.hasPrefix("Saved, but 2 files couldn't be read"))
     }
 
+    @Test func vanishedFilesAreASuccess() throws {
+        let run = try parse(#"2026-10-07 20:33 OK   snapshot 9f42da6a  24 new, 603 changed  +513826237 bytes  253s  "1 file vanished while being read""#)
+        #expect(run.kind == .backup && run.outcome == .ok)
+        #expect(run.summary.hasSuffix(" · 1 file vanished while being read"))
+    }
+
+    @Test func oneUnreadableFileWithReason() throws {
+        let run = try parse(#"2026-10-07 21:02 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: read ~/disk.img: input/output error""#)
+        #expect(run.count == 1)
+        #expect(run.summary == "Saved, but 1 file couldn't be read · 10 bytes uploaded · read ~/disk.img: input/output error")
+    }
+
     @Test func backupFailed() throws {
         let run = try parse(#"2026-10-07 15:02 FAIL exit 1  no snapshot  "unable to open repository""#)
         #expect(run.kind == .backup && run.outcome == .fail)
