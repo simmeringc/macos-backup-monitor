@@ -2,9 +2,10 @@ import SwiftUI
 
 /// The home folder as a tree, each item marked with how (or whether) it is backed up.
 ///
-/// Truth comes from two places: the shared folder list (`~/.config/restic-data/backup-paths`,
-/// also read by the backup script) says what *should* be backed up, and the latest snapshot's
-/// paths say what *is*. A folder in the list but not yet in a snapshot is "waiting".
+/// Truth comes from three places: the shared folder list (`~/.config/restic-data/backup-paths`,
+/// also read by the backup script) says what *should* be backed up, the latest snapshot's
+/// paths say what *is*, and the config mirror folder in ~/data holds the hidden files that were
+/// copied. A folder in the list but not yet in a snapshot is "waiting".
 /// Every real folder can be expanded; its contents are read from disk when it is opened.
 struct BackupTreeNode: Identifiable, Hashable, Sendable {
     enum Coverage: Sendable { case backedUp, waiting, partial, mirrored, notBackedUp, excluded, home }
@@ -15,18 +16,24 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     let coverage: Coverage
     /// A real folder whose contents load when expanded.
     var url: URL?
-    /// Children known up front (virtual groupings like "Hidden config files").
+    /// Children known up front (virtual groupings like "Hidden files and folders").
     var fixedChildren: [BackupTreeNode]?
     var isFile = false
     /// True when this node's coverage differs from its parent's: only these rows get a text tag.
     var changesFromParent = true
+    /// For a hidden item the config mirror copied: the same item inside the mirror. Its contents
+    /// are compared with it when the folder opens.
+    var mirrorURL: URL?
+    /// A mixed group where every child's status is spelled out, not only where it changes.
+    var tagsEveryChild = false
 
     var isExpandable: Bool { fixedChildren != nil || (url != nil && !isFile) }
 
     // MARK: Top level
 
-    static func build(configured: [String], snapshotPaths: Set<String>?) -> BackupTreeNode {
-        var home = Paths.home.path(percentEncoded: false)
+    static func build(configured: [String], snapshotPaths: Set<String>?,
+                      home homeURL: URL = Paths.home, mirror: URL = mirrorHome) -> BackupTreeNode {
+        var home = homeURL.path(percentEncoded: false)
         if home.hasSuffix("/") { home.removeLast() }
         func status(of name: String) -> Coverage {
             guard configured.contains(name) else { return .notBackedUp }
@@ -34,8 +41,8 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             return snapshotPaths.contains("\(home)/\(name)") ? .backedUp : .waiting
         }
 
-        var children: [BackupTreeNode] = entries(in: Paths.home, includeHidden: false).map { entry in
-            let url = Paths.home.appending(path: entry.name)
+        var children: [BackupTreeNode] = entries(in: homeURL, includeHidden: false).map { entry in
+            let url = homeURL.appending(path: entry.name)
             if entry.name == "Library" {
                 return BackupTreeNode(id: "home/Library", name: entry.name, detail: "Fonts and launch agents are copied via the config mirror",
                                       coverage: .partial, url: url)
@@ -45,11 +52,9 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             if entry.name == "data" { node.detail = "Everything else in your data folder" }
             return node
         }
-        children.append(BackupTreeNode(id: "home/.config-files", name: "Hidden config files",
-                                       detail: "Shell, app settings, Claude setup and scripts, copied into ~/data each hour",
-                                       coverage: .mirrored, fixedChildren: mirrorChildren()))
+        children.append(hiddenItems(in: homeURL, mirror: mirror, configured: configured, status: status))
 
-        var root = BackupTreeNode(id: "home", name: Paths.home.lastPathComponent, detail: home, coverage: .home,
+        var root = BackupTreeNode(id: "home", name: homeURL.lastPathComponent, detail: home, coverage: .home,
                                   fixedChildren: children)
         root.markChanges(parent: .home)
         return root
@@ -57,24 +62,96 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
 
     nonisolated static let mirrorHome = Paths.home.appending(path: "data/config-mirror/devices/My Mac/live/home")
 
-    /// The mirror's hidden items (what was actually copied) plus the Brewfile.
-    private static func mirrorChildren() -> [BackupTreeNode] {
-        var nodes = entries(in: mirrorHome, includeHidden: true).filter { $0.name.hasPrefix(".") }.map { entry in
-            BackupTreeNode(id: "mirror/\(entry.name)", name: entry.name, coverage: .mirrored,
-                           url: mirrorHome.appending(path: entry.name), isFile: !entry.isDirectory)
+    /// Every hidden file and folder in the home folder, plus the Brewfile. The backup's folder list
+    /// leaves them out; the config mirror copies some (shell, app settings, Claude setup, scripts)
+    /// into ~/data each hour, and the mirror folder holds exactly what was copied.
+    private static func hiddenItems(in home: URL, mirror: URL, configured: [String],
+                                    status: (String) -> Coverage) -> BackupTreeNode {
+        var nodes = entries(in: home, includeHidden: true).filter { $0.name.hasPrefix(".") }.map { entry in
+            let id = "home/.hidden/\(entry.name)", url = home.appending(path: entry.name)
+            if configured.contains(entry.name) {
+                return BackupTreeNode(id: id, name: entry.name, coverage: status(entry.name), url: url, isFile: !entry.isDirectory)
+            }
+            return mirrorNode(entry, id: id, url: url, mirror: mirror)
         }
-        nodes.append(BackupTreeNode(id: "mirror/Brewfile", name: "Brewfile",
+        let partly = nodes.filter { $0.coverage == .partial }.count
+        let copied = nodes.filter { $0.coverage == .mirrored }.count + partly
+        let skipped = nodes.filter { $0.coverage == .notBackedUp }.count
+        let direct = nodes.count - copied - skipped   // in the backup's own folder list
+        nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
                                     detail: "Every Homebrew app and tool, regenerated each hour", coverage: .mirrored, isFile: true))
-        return nodes
+        var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
+                                   detail: "\(copied) copied into ~/data each hour" + (partly > 0 ? " (\(partly) in part)" : "")
+                                       + (direct > 0 ? ", \(direct) backed up directly" : "") + ", \(skipped) not backed up",
+                                   coverage: copied + direct == 0 ? .notBackedUp : skipped == 0 && partly == 0 ? .mirrored : .partial,
+                                   fixedChildren: nodes)
+        group.tagsEveryChild = true
+        return group
+    }
+
+    /// A hidden item marked by how much of it the config mirror holds: all of it, part of it (a
+    /// folder only some of whose items were copied), or none. Folders compare one level at a time.
+    private static func mirrorNode(_ entry: Entry, id: String, url: URL, mirror: URL) -> BackupTreeNode {
+        let copy = mirror.appending(path: entry.name)
+        var copyIsDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: copy.path(percentEncoded: false), isDirectory: &copyIsDirectory) else {
+            let empty = entry.isDirectory && !hasFiles(url)
+            return BackupTreeNode(id: id, name: entry.name, detail: empty ? "Empty: nothing to copy" : nil,
+                                  coverage: .notBackedUp, url: url, isFile: !entry.isDirectory)
+        }
+        guard entry.isDirectory, copyIsDirectory.boolValue else {
+            return BackupTreeNode(id: id, name: entry.name, coverage: .mirrored, url: url, isFile: !entry.isDirectory)
+        }
+        let copied = entries(in: copy, includeHidden: true)
+        let copiedNames = Set(copied.map(\.name))
+        // The mirror leaves out folders with no files in them, so those are not missing.
+        let missing = entries(in: url, includeHidden: true).filter {
+            !copiedNames.contains($0.name) && (!$0.isDirectory || hasFiles(url.appending(path: $0.name)))
+        }
+        var node = BackupTreeNode(id: id, name: entry.name, coverage: missing.isEmpty ? .mirrored : .partial, url: url)
+        if !missing.isEmpty {
+            node.detail = "Copied: \(list(copied.map(\.name))); \(missing.count) other item\(missing.count == 1 ? "" : "s") not backed up"
+        }
+        node.mirrorURL = copy
+        return node
+    }
+
+    /// "a, b, c, d and 3 more"
+    private static func list(_ names: [String]) -> String {
+        guard !names.isEmpty else { return "nothing yet" }
+        let shown = names.prefix(4).joined(separator: ", ")
+        return names.count > 4 ? "\(shown) and \(names.count - 4) more" : shown
+    }
+
+    /// Whether a folder holds any file, at any depth. Stops at the first one. A folder that can't
+    /// be read counts as holding files.
+    static func hasFiles(_ url: URL) -> Bool {
+        var unreadable = false
+        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey, .fileResourceTypeKey],
+                                                          options: [], errorHandler: { _, _ in unreadable = true; return false })
+        else { return true }
+        for case let item as URL in walker where !ignored(item.lastPathComponent) {
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileResourceTypeKey])
+            if values?.isDirectory != true && values?.fileResourceType != .socket { return true }
+        }
+        return unreadable
     }
 
     // MARK: Lazy children
 
     /// The contents of a real folder, inheriting the folder's coverage. Inside ~/Library only the
     /// mirrored folders are covered; everything else there is not backed up. Inside backed-up
-    /// folders, rebuildable folders the backup skips are marked as such.
+    /// folders, rebuildable folders the backup skips are marked as such. Inside a hidden folder
+    /// the config mirror copied, each item is compared with the mirror.
     static func loadChildren(of node: BackupTreeNode) -> [BackupTreeNode] {
         guard let url = node.url else { return [] }
+        if let mirror = node.mirrorURL {
+            return entries(in: url, includeHidden: true).map { entry in
+                var child = mirrorNode(entry, id: "\(node.id)/\(entry.name)", url: url.appending(path: entry.name), mirror: mirror)
+                child.changesFromParent = node.coverage == .partial ? child.coverage != .notBackedUp : child.coverage != node.coverage
+                return child
+            }
+        }
         let insideLibrary = node.id == "home/Library"
         let rules = ExcludeRules.load()
         return entries(in: url, includeHidden: true).map { entry in
@@ -97,15 +174,21 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
 
     private struct Entry: Sendable { let name: String; let isDirectory: Bool }
 
-    /// Folders first, then files, each sorted the way Finder sorts names.
+    /// Finder's clutter, never backed up and not worth a row.
+    private static func ignored(_ name: String) -> Bool { name == ".DS_Store" || name == ".localized" }
+
+    /// Folders first, then files, each sorted the way Finder sorts names. Sockets (live
+    /// connections, not files) are left out.
     private static func entries(in url: URL, includeHidden: Bool) -> [Entry] {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
         return names
-            .filter { $0 != ".DS_Store" && $0 != ".localized" && (includeHidden || !$0.hasPrefix(".")) }
-            .map { name -> Entry in
+            .filter { !ignored($0) && (includeHidden || !$0.hasPrefix(".")) }
+            .compactMap { name -> Entry? in
+                let path = url.appending(path: name).path(percentEncoded: false)
                 var isDirectory: ObjCBool = false
-                fm.fileExists(atPath: url.appending(path: name).path(percentEncoded: false), isDirectory: &isDirectory)
+                fm.fileExists(atPath: path, isDirectory: &isDirectory)
+                if !isDirectory.boolValue, isSocket(path) { return nil }
                 return Entry(name: name, isDirectory: isDirectory.boolValue)
             }
             .sorted { lhs, rhs in
@@ -114,10 +197,18 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             }
     }
 
+    private static func isSocket(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
+    }
+
     private mutating func markChanges(parent: Coverage) {
         changesFromParent = coverage != parent
         guard var kids = fixedChildren else { return }
-        for index in kids.indices { kids[index].markChanges(parent: coverage) }
+        for index in kids.indices {
+            kids[index].markChanges(parent: coverage)
+            if tagsEveryChild { kids[index].changesFromParent = true }
+        }
         fixedChildren = kids
     }
 
