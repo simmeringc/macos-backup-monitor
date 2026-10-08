@@ -188,6 +188,16 @@ import Testing
         #expect(BackupScript.wrapper.mirrorURL.path(percentEncoded: false).hasSuffix("/live/home/local/bin/restic-data"))
     }
 
+    @Test func reservedMirrorNamesAreNeverACopy() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.home.appending(path: ".hermit-bot/skills"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.home.appending(path: ".hermit-bot/skills/s.md"))
+        let hidden = try child(fixture.tree(), "Hidden files and folders")
+        let hermitBot = try child(hidden, ".hermit-bot")
+        #expect(hermitBot.coverage == .notBackedUp && hermitBot.mirrorURL == nil)
+    }
+
     @Test func foldersOutsideTheMirrorStayNotBackedUp() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

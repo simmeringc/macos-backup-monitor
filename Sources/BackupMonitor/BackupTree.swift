@@ -73,7 +73,11 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             if configured.contains(entry.name) {
                 return BackupTreeNode(id: id, name: entry.name, coverage: status(entry.name), url: url, isFile: !entry.isDirectory)
             }
-            return mirrorNode(entry, id: id, url: url, copy: mirror.appending(path: Paths.mirrorName(entry.name)))
+            let copyName = Paths.mirrorName(entry.name)
+            guard !Paths.mirrorReserved.contains(copyName.lowercased()) else {   // that name belongs to something else
+                return BackupTreeNode(id: id, name: entry.name, coverage: .notBackedUp, url: url, isFile: !entry.isDirectory)
+            }
+            return mirrorNode(entry, id: id, url: url, copy: mirror.appending(path: copyName))
         }
         let partly = nodes.filter { $0.coverage == .partial }.count
         let copied = nodes.filter { $0.coverage == .mirrored }.count + partly

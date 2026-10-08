@@ -35,6 +35,10 @@ enum Paths {
         name.hasPrefix(".") ? String(name.dropFirst()) : name
     }
 
+    /// Mirror names restic-data-configs never writes from a hidden item (its `reserved` list, keep
+    /// the two in step): a bot's folder, and Library, which mirrors ~/Library. Compared lowercased.
+    static let mirrorReserved: Set<String> = ["hermit-bot", "library"]
+
     /// Where the mirror keeps a path relative to home: ".local/bin/x" is "home/local/bin/x".
     static func mirrorURL(forHomeRelative path: String) -> URL {
         let parts = path.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
