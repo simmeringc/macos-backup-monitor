@@ -34,8 +34,6 @@ struct RestoreView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(directory: directory, home: Self.home) { directory = $0 }
-            Divider()
             Table(rows, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Name", value: \.name, comparator: .localizedStandard) { node in
                     Label {
@@ -65,6 +63,10 @@ struct RestoreView: View {
                 }
             }
             .overlay { overlay }
+            // At the bottom, like Finder's path bar, so the table meets the toolbar cleanly.
+            Divider()
+            PathBar(directory: directory, home: Self.home) { directory = $0 }
+                .background(.bar)
         }
         // Always open, so the table keeps its width; it shows the snapshot when nothing is selected.
         .inspector(isPresented: .constant(true)) {
@@ -82,6 +84,16 @@ struct RestoreView: View {
         }
         .searchable(text: $search, placement: .toolbar, prompt: "Filter this folder")
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    directory = (directory as NSString).deletingLastPathComponent
+                } label: {
+                    Label("Enclosing Folder", systemImage: "chevron.up")
+                }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .disabled(directory == Self.home)
+                .help("Enclosing folder (⌘↑)")
+            }
             ToolbarItem { SnapshotMenu(selection: $snapshotID) }
         }
         .sheet(item: Binding(get: { model.restoreJob }, set: { model.restoreJob = $0 })) { job in RestoreSheet(job: job) }
@@ -149,8 +161,8 @@ extension EnvironmentValues {
     @Entry var restoreStart: RestoreView.Start?
 }
 
-/// Home › data › config-mirror, each part clickable. Deep paths keep Home and the last
-/// three folders.
+/// Home › data › config-mirror, each part clickable, at the bottom of the browser as in
+/// Finder. Deep paths keep Home and the last three folders.
 private struct PathBar: View {
     let directory: String
     let home: String
@@ -174,14 +186,7 @@ private struct PathBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button {
-                open((directory as NSString).deletingLastPathComponent)
-            } label: {
-                Image(systemName: "chevron.up")
-            }
-            .buttonStyle(.borderless)
-            .disabled(directory == home)
-            .help("Enclosing folder")
+            Image(systemName: "house").foregroundStyle(.secondary).font(.caption)
             ForEach(Array(shown.enumerated()), id: \.offset) { index, part in
                 if index > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
                 if let part {
@@ -197,8 +202,9 @@ private struct PathBar: View {
             }
             Spacer(minLength: 0)
         }
+        .font(.callout)
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 }
 
