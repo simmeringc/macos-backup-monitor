@@ -145,8 +145,8 @@ enum Audit {
     /// Every backup alert is a macOS notification: if Backup Monitor may not post them, a failing
     /// backup goes unnoticed.
     private static func notificationCheck() async -> AuditItem {
-        // Outside an app bundle (swift run, tests) there is no notification center to ask.
-        guard Bundle.main.bundleIdentifier != nil else { return notificationItem(nil) }
+        // Outside an app bundle (swift run, test runners) asking the notification center raises.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return notificationItem(nil) }
         let status = await withCheckedContinuation { (done: CheckedContinuation<UNAuthorizationStatus, Never>) in
             UNUserNotificationCenter.current().getNotificationSettings { done.resume(returning: $0.authorizationStatus) }
         }
