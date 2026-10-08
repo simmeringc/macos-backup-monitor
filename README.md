@@ -43,6 +43,11 @@ scripts/build-app.sh --no-run   # build and install only
 
 Requires Xcode (Swift 6) and macOS 15 or later.
 
+The build signs with a self-signed "Backup Monitor Local Signing" code-signing certificate from
+the login keychain when it exists (Keychain Access > Certificate Assistant > Create a
+Certificate, type Code Signing), so macOS keeps the app's permissions across rebuilds.
+Without it the app is signed ad hoc.
+
 ```sh
 swift test                      # status.log parsing, interrupted runs, restore and cap helpers
 ```
