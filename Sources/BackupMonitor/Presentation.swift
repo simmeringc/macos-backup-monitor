@@ -114,3 +114,31 @@ struct StatusFlame: View {
         .accessibilityLabel(health.title)
     }
 }
+
+/// Cards stand out from the window the way System Settings rows do: the control background
+/// (white in light mode) with a hairline border, instead of a translucent gray box on gray.
+struct CardBackground: ViewModifier {
+    var cornerRadius: CGFloat = 10
+    func body(content: Content) -> some View {
+        content
+            .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Color(nsColor: .separatorColor)))
+    }
+}
+
+extension View {
+    func cardBackground(cornerRadius: CGFloat = 10) -> some View { modifier(CardBackground(cornerRadius: cornerRadius)) }
+}
+
+/// Every GroupBox in the window draws as a card.
+struct CardGroupBoxStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            configuration.label
+            configuration.content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardBackground()
+    }
+}

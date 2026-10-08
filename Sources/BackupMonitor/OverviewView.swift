@@ -86,7 +86,7 @@ struct OverviewView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .background(.background.secondary, in: .rect(cornerRadius: 8))
+                .cardBackground(cornerRadius: 8)
             }
         }
     }
@@ -181,7 +181,7 @@ private struct IconLegend: View {
                 }
             }
             .padding(.horizontal, 12)
-            .background(.background.secondary, in: .rect(cornerRadius: 8))
+            .cardBackground(cornerRadius: 8)
         }
     }
 }

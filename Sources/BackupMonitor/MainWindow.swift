@@ -55,6 +55,7 @@ struct MainWindow: View {
             case .security: SecurityView()
             }
         }
+        .groupBoxStyle(CardGroupBoxStyle())
         .onChange(of: model.requestedSection, initial: true) { _, requested in
             if let requested { section = requested; model.requestedSection = nil }
         }
