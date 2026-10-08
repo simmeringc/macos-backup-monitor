@@ -32,3 +32,12 @@ import UserNotifications
         #expect(!Audit.readsProtectedFolders(["/Users/me/data"], home: home))
     }
 }
+
+/// Alerts only come from this Mac, so Security always warns that nothing off the Mac watches it.
+@Suite struct OffMacAlerts {
+    @Test func staticWarningWithAFix() {
+        let item = Audit.offMacAlerts
+        #expect(item.status == .warn && item.title == "No off-Mac alerts")
+        #expect(item.detail.contains("asleep") && item.detail.contains("Fix:"))
+    }
+}

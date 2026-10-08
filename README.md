@@ -9,7 +9,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 
 | Section | Contents |
 |---|---|
-| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late, red failing) |
+| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late or the last backup lost files, red failing). Files that vanished mid-backup (logged OK by the script) count as a warning everywhere, with the note kept |
 | Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
 | Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent, restores; filter by today, 7 days, 30 days or all time |
 | Snapshots | Every snapshot, and the files that changed versus the one before |
@@ -17,7 +17,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason), not backed up (judged against the latest snapshot and the excludes file). When the backup covers the whole home folder, every item is backed up directly unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, every hidden file and folder is instead marked by what the config mirror copied of it: all, part (with what was copied) or none |
 | Schedule | The two launchd jobs, retention, every backup script (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
-| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed; the monthly data checks and restore tests |
+| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed, and a standing warning that there are no off-Mac alerts (if the Mac is off or asleep, or the app has quit, nobody is told backups stopped; fix: an external heartbeat such as Healthchecks.io); the monthly data checks and restore tests |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.

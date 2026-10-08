@@ -31,6 +31,7 @@ enum Audit {
         items.append(claudeRules())
         items.append(await keychain)
         items.append(await notifications)
+        items.append(offMacAlerts)
         return items
     }
 
@@ -115,6 +116,13 @@ enum Audit {
         return AuditItem(id: "fda", title: title, status: .pass,
                          detail: "Snapshot \(latestSnapshot.shortID) read Desktop, Documents, Downloads and Photos without errors.")
     }
+
+    /// Every alert comes from this Mac: if it is off, dead or asleep, or the app has quit, nothing
+    /// says that backups stopped. Nothing is set up off the Mac yet, so this stays a warning.
+    static let offMacAlerts = AuditItem(
+        id: "offmac", title: "No off-Mac alerts", status: .warn,
+        detail: "If this Mac is off, dead or asleep, or Backup Monitor has quit, nobody is told that backups stopped. "
+            + "Fix: have the backup ping an external heartbeat (e.g. Healthchecks.io) after each run, which emails you when pings stop.")
 
     /// Whether a snapshot of these paths had to read Desktop (and the other protected folders):
     /// it lists Desktop itself or the whole home folder.
