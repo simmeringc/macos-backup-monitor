@@ -14,10 +14,10 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent, restores; filter by today, 7 days, 30 days or all time |
 | Snapshots | Every snapshot, and the files that changed versus the one before |
 | Restore | Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with size check, progress and stop |
-| Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), B2 caps |
+| Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, via config mirror, not backed up (judged against the latest snapshot) |
-| Schedule | The two launchd jobs, retention, the config mirror, open at login |
-| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain |
+| Schedule | The two launchd jobs, retention, every backup script (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
+| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain; the monthly data checks and restore tests |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
@@ -26,7 +26,8 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 
 | Piece | Location |
 |---|---|
-| Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`) |
+| Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`, described in Schedule) |
+| Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
 | Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
@@ -42,6 +43,10 @@ scripts/build-app.sh --no-run   # build and install only
 
 Requires Xcode (Swift 6) and macOS 15 or later.
 
+```sh
+swift test                      # status.log parsing, interrupted runs, restore and cap helpers
+```
+
 ## Screenshots for review
 
 The app can render every screen itself, in light and dark, without Screen Recording permission:
@@ -52,3 +57,64 @@ The app can render every screen itself, in light and dark, without Screen Record
 
 Add `--scale-test` to render Storage, Activity and every history range from two years of
 synthetic hourly history instead of the real log, and to time parsing it (`scale-test.txt`).
+
+## Recovering after losing this Mac
+
+Everything needed is in B2 and your password manager; nothing here is secret. The steps restore `~/data`
+first, because it carries the backup scripts, launchd jobs and settings (the config mirror),
+then rebuild the backup on the new Mac.
+
+From your password manager you need the **restic repository password** and the **B2 master application
+key** (key ID and key), plus the Backblaze account login.
+
+1. **Install restic.** Install Homebrew, then `brew install restic`. Any restic from 0.19 on
+   reads this repository.
+2. **Allow the download.** In the B2 console, under Caps & Alerts, set the daily download cap
+   above what you will restore (a full restore can be large). A cap stops a restore partway.
+3. **Connect to the repository** in a terminal, using the master key for now:
+
+   ```sh
+   export RESTIC_REPOSITORY="s3:s3.us-west-001.backblazeb2.com/my-mac-backup"
+   export AWS_ACCESS_KEY_ID="<master key ID>"
+   read -s AWS_SECRET_ACCESS_KEY && export AWS_SECRET_ACCESS_KEY
+   read -s RESTIC_PASSWORD && export RESTIC_PASSWORD
+   restic snapshots
+   ```
+
+4. **Restore `~/data`.** Snapshots store full paths (`/Users/<name>/data`), so restore that
+   folder into place. It resumes if interrupted; run it again with the same command.
+
+   ```sh
+   restic restore latest:/Users/<name>/data --target ~/data
+   ```
+
+   Restore the other home folders (Desktop, Documents and the rest) the same way, or later
+   from Backup Monitor. restic does not keep macOS created dates; modified dates are kept.
+5. **Bring back the setup** from the config mirror,
+   `~/data/config-mirror/devices/<this Mac>/live`:
+   - `brew bundle --file <mirror>/Brewfile` reinstalls the apps, then `brew pin restic`.
+   - Copy `<mirror>/home/.local/bin/restic-data*` to `~/.local/bin`, `<mirror>/home/.config/restic-data`
+     to `~/.config`, and the two `com.simmeringc.restic-data-*.plist` files to `~/Library/LaunchAgents`.
+6. **Make a new backup key** that cannot delete, and store it with the password in Keychain
+   (each `security` command asks for the value):
+
+   ```sh
+   b2 account authorize                      # master key ID and key
+   b2 key create --bucket my-mac-backup my-mac-backup-key-3 listBuckets,listFiles,readFiles,writeFiles
+   security add-generic-password -s restic-data-repo -a "$USER" -w
+   security add-generic-password -s restic-data-b2-id -a "$USER" -w
+   security add-generic-password -s restic-data-b2-key -a "$USER" -w
+   ```
+
+   Then `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD` so the master key
+   leaves the shell, and save the new key in your password manager.
+7. **Start the backup.** Give `/opt/homebrew/Cellar/restic/<version>/bin/restic` Full Disk
+   Access in System Settings, then load the jobs:
+
+   ```sh
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simmeringc.restic-data-backup.plist
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simmeringc.restic-data-watchdog.plist
+   ```
+
+   The first backup finds the restored files already in B2 and uploads almost nothing.
+8. **Reinstall Backup Monitor**: clone this repository and run `scripts/build-app.sh`.
