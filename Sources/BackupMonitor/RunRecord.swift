@@ -217,6 +217,9 @@ struct RunRecord: Identifiable, Hashable {
         return count == 1 && note[reason.upperBound...].contains("no such file or directory")
     }
 
+    /// The outcome lists show: a warning that only lost vanished files reads as OK, as health does.
+    var shownOutcome: Outcome { onlyVanishedFiles ? .ok : outcome }
+
     /// The quoted reason at the end of FAIL and WARN lines, if any.
     private var quoted: String? {
         guard let open = detail.firstIndex(of: "\""), let close = detail.lastIndex(of: "\""), open < close else { return nil }

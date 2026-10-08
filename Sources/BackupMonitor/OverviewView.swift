@@ -130,9 +130,9 @@ struct RunRow: View {
     let run: RunRecord
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: run.outcome.symbol).foregroundStyle(run.outcome.tint)
+            Image(systemName: run.shownOutcome.symbol).foregroundStyle(run.shownOutcome.tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(run.kind.rawValue) · \(run.outcome.label)").font(.callout.weight(.medium))
+                Text("\(run.kind.rawValue) · \(run.shownOutcome.label)").font(.callout.weight(.medium))
                 Text(run.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()

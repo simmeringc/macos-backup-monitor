@@ -21,6 +21,7 @@ import Testing
         #expect(last.onlyVanishedFiles)
         #expect(health(last) == .healthy)
         #expect(last.summary == "24 new, 603 changed · 513.8 MB uploaded · 2 files vanished while being read")
+        #expect(last.shownOutcome == .ok)   // Activity and Overview agree with the menu bar
     }
 
     @Test func oneUnreadableFileThatVanishedIsHealthy() throws {
@@ -41,7 +42,7 @@ import Testing
         let unknown = try run(#"2026-10-07 15:02 WARN snapshot 9f1e2a3b  3 new, 4 changed  +1024 bytes  80s  "2 files unreadable""#)
         let bare = try run("2026-10-07 15:02 WARN snapshot 9f1e2a3b  3 new, 4 changed  +1024 bytes  80s")
         for last in [io, denied, unknown, bare] {
-            #expect(!last.onlyVanishedFiles)
+            #expect(!last.onlyVanishedFiles && last.shownOutcome == .warn)
             #expect(health(last) == .late)
         }
     }

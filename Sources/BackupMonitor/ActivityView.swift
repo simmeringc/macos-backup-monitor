@@ -34,12 +34,12 @@ struct ActivityView: View {
                 switch filter {
                 case .all: true
                 case .backups: run.kind == .backup
-                case .problems: run.outcome == .fail || run.outcome == .warn
+                case .problems: run.shownOutcome == .fail || run.shownOutcome == .warn
                 case .alerts: run.kind == .alert
                 }
             }
             .filter { run in
-                search.isEmpty || [run.summary, run.detail, run.kind.rawValue, run.outcome.label]
+                search.isEmpty || [run.summary, run.detail, run.kind.rawValue, run.shownOutcome.label]
                     .contains { $0.localizedCaseInsensitiveContains(search) }
             }
             .sorted(using: sortOrder)
@@ -52,7 +52,7 @@ struct ActivityView: View {
             }
             .width(min: 110, ideal: 130)
             TableColumn("Result", value: \.outcome.rawValue) { run in
-                Label(run.outcome.label, systemImage: run.outcome.symbol).foregroundStyle(run.outcome.tint)
+                Label(run.shownOutcome.label, systemImage: run.shownOutcome.symbol).foregroundStyle(run.shownOutcome.tint)
             }
             .width(min: 90, ideal: 100)
             TableColumn("Task", value: \.kind.rawValue)
