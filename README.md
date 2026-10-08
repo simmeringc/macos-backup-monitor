@@ -15,7 +15,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Snapshots | Every snapshot, and the files that changed versus the one before |
 | Restore | Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with size check, progress and stop |
 | Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
-| Coverage | The home folder as a tree: backed up, waiting for first backup, via config mirror, not backed up (judged against the latest snapshot). Every hidden file and folder in home is listed, marked by what the config mirror copied of it: all, part (with what was copied) or none |
+| Coverage | The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason), not backed up (judged against the latest snapshot and the excludes file). When the backup covers the whole home folder, every item is backed up directly unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, every hidden file and folder is instead marked by what the config mirror copied of it: all, part (with what was copied) or none |
 | Schedule | The two launchd jobs, retention, every backup script (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
 | Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed; the monthly data checks and restore tests |
 
@@ -29,8 +29,8 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 | Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`, described in Schedule) |
 | Config mirror | `restic-data-configs` copies selected hidden files into `~/data/config-mirror/devices/<this Mac>/live/home`, dropping the leading dot of each top-level name (`~/.claude` is `home/claude`); it never deletes `home/hermit-bot` |
 | Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
-| Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage |
-| Folders skipped | Rebuildable tool output: folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus names in `~/.config/restic-data/excludes` (node_modules, .venv and similar, only inside data, Desktop, Documents and Downloads); Coverage shows them as "Skipped: rebuildable" |
+| Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
+| What is skipped | Folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus the restic patterns in `~/.config/restic-data/excludes`. Coverage matches them the way restic does (`$HOME`, `**`, later `!` lines put things back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable names (node_modules, .venv and similar) never apply inside `~/Applications`, where apps carry them in their bundles |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
 | Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup); restores take restic's shared lock |

@@ -2,10 +2,12 @@ import SwiftUI
 
 /// The home folder as a tree, each item marked with how (or whether) it is backed up.
 ///
-/// Truth comes from three places: the shared folder list (`~/.config/restic-data/backup-paths`,
+/// Truth comes from four places: the shared folder list (`~/.config/restic-data/backup-paths`,
 /// also read by the backup script) says what *should* be backed up, the latest snapshot's
-/// paths say what *is*, and the config mirror folder in ~/data holds the hidden files that were
-/// copied. A folder in the list but not yet in a snapshot is "waiting".
+/// paths say what *is*, the excludes file says what the backup skips, and the config mirror
+/// folder in ~/data holds the hidden files that were copied. A folder in the list but not yet in
+/// a snapshot is "waiting". A "." line in the list is the whole home folder: then every item is
+/// backed up directly unless the excludes file skips it.
 /// Every real folder can be expanded; its contents are read from disk when it is opened.
 struct BackupTreeNode: Identifiable, Hashable, Sendable {
     enum Coverage: Sendable { case backedUp, waiting, partial, mirrored, notBackedUp, excluded, home }
@@ -26,33 +28,57 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     var mirrorURL: URL?
     /// A mixed group where every child's status is spelled out, not only where it changes.
     var tagsEveryChild = false
+    /// For a folder that is partly backed up because the excludes file skips some of its
+    /// contents: the coverage its other contents get (backed up or waiting).
+    var inherits: Coverage?
 
     var isExpandable: Bool { fixedChildren != nil || (url != nil && !isFile) }
 
     // MARK: Top level
 
-    static func build(configured: [String], snapshotPaths: Set<String>?,
-                      home homeURL: URL = Paths.home, mirror: URL = mirrorHome) -> BackupTreeNode {
+    static func build(configured: [String], snapshotPaths: Set<String>?, home homeURL: URL = Paths.home,
+                      mirror: URL = mirrorHome, rules: ExcludeRules? = nil) -> BackupTreeNode {
         var home = homeURL.path(percentEncoded: false)
         if home.hasSuffix("/") { home.removeLast() }
+        let wholeHome = configured.contains(".")
+        let rules = rules ?? ExcludeRules.load(home: homeURL)
         func status(of name: String) -> Coverage {
-            guard configured.contains(name) else { return .notBackedUp }
+            guard wholeHome || configured.contains(name) else { return .notBackedUp }
             guard let snapshotPaths else { return .backedUp }   // repository not read yet
-            return snapshotPaths.contains("\(home)/\(name)") ? .backedUp : .waiting
+            return snapshotPaths.contains(home) || snapshotPaths.contains("\(home)/\(name)") ? .backedUp : .waiting
+        }
+        /// An item of the whole-home backup: skipped, partly skipped inside, or backed up whole.
+        func direct(_ entry: Entry, id: String) -> BackupTreeNode {
+            let url = homeURL.appending(path: entry.name)
+            if let reason = rules.reason(for: url, isDirectory: entry.isDirectory) {
+                return BackupTreeNode(id: id, name: entry.name, detail: reason, coverage: .excluded, url: url, isFile: !entry.isDirectory)
+            }
+            let base = status(of: entry.name)
+            guard entry.isDirectory, rules.skipsSomethingInside(url) else {
+                return BackupTreeNode(id: id, name: entry.name, coverage: base, url: url, isFile: !entry.isDirectory)
+            }
+            var node = BackupTreeNode(id: id, name: entry.name, detail: partialDetail(base), coverage: .partial, url: url)
+            node.inherits = base
+            return node
         }
 
         var children: [BackupTreeNode] = entries(in: homeURL, includeHidden: false).map { entry in
             let url = homeURL.appending(path: entry.name)
-            if entry.name == "Library" {
+            if entry.name == "Library", !wholeHome {
                 return BackupTreeNode(id: "home/Library", name: entry.name, detail: "Fonts and launch agents are copied via the config mirror",
                                       coverage: .partial, url: url)
             }
-            var node = BackupTreeNode(id: "home/\(entry.name)", name: entry.name, coverage: status(of: entry.name),
-                                      url: url, isFile: !entry.isDirectory)
+            var node = wholeHome ? direct(entry, id: "home/\(entry.name)")
+                : BackupTreeNode(id: "home/\(entry.name)", name: entry.name, coverage: status(of: entry.name),
+                                 url: url, isFile: !entry.isDirectory)
             if entry.name == "data" { node.detail = "Everything else in your data folder" }
+            if entry.name == "Library", node.coverage == .partial {
+                node.detail = "Most of it is skipped (see inside); fonts and launch agents are also copied via the config mirror"
+            }
             return node
         }
-        children.append(hiddenItems(in: homeURL, mirror: mirror, configured: configured, status: status))
+        children.append(wholeHome ? directHiddenItems(in: homeURL, mirror: mirror, direct: direct)
+                                  : hiddenItems(in: homeURL, mirror: mirror, configured: configured, status: status))
 
         var root = BackupTreeNode(id: "home", name: homeURL.lastPathComponent, detail: home, coverage: .home,
                                   fixedChildren: children)
@@ -96,6 +122,35 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                                    fixedChildren: nodes)
         group.tagsEveryChild = true
         return group
+    }
+
+    /// Hidden files and folders when the backup covers the whole home folder: each is backed up
+    /// directly unless the excludes file skips it. The config mirror still copies some of them
+    /// into ~/data; that copy is now a second one, so only the Brewfile depends on it.
+    private static func directHiddenItems(in home: URL, mirror: URL,
+                                          direct: (Entry, String) -> BackupTreeNode) -> BackupTreeNode {
+        var nodes = entries(in: home, includeHidden: true).filter { $0.name.hasPrefix(".") }.map { entry in
+            direct(entry, "home/.hidden/\(entry.name)")
+        }
+        let skipped = nodes.filter { $0.coverage == .excluded }.count
+        let inPart = nodes.filter { $0.coverage == .partial }.count
+        let backedUp = nodes.count - skipped
+        let brewfile = itemType(mirror.deletingLastPathComponent().appending(path: "Brewfile")) != nil
+        nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
+                                    detail: brewfile ? "Every Homebrew app and tool, regenerated each hour by the config mirror"
+                                                     : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
+                                    coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
+                                   detail: "\(backedUp) backed up directly" + (inPart > 0 ? " (\(inPart) in part)" : "")
+                                       + ", \(skipped) skipped" + (brewfile ? "" : ", Brewfile missing"),
+                                   coverage: backedUp == 0 ? .excluded : skipped + inPart > 0 || !brewfile ? .partial : .backedUp,
+                                   fixedChildren: nodes)
+        group.tagsEveryChild = true
+        return group
+    }
+
+    private static func partialDetail(_ base: Coverage) -> String {
+        "Some items inside are skipped" + (base == .waiting ? "; the rest joins the backup with the next run" : "")
     }
 
     /// A hidden item marked by how much of it the config mirror holds: all of it, part of it (a
@@ -169,11 +224,12 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
 
     // MARK: Lazy children
 
-    /// The contents of a real folder, inheriting the folder's coverage. Inside ~/Library only the
-    /// mirrored folders are covered; everything else there is not backed up. Inside backed-up
-    /// folders, rebuildable folders the backup skips are marked as such. Inside a hidden folder
-    /// the config mirror copied, each item is compared with the mirror.
-    static func loadChildren(of node: BackupTreeNode) -> [BackupTreeNode] {
+    /// The contents of a real folder, inheriting the folder's coverage. With a folder list,
+    /// inside ~/Library only the mirrored folders are covered; everything else there is not backed
+    /// up. Inside backed-up folders, whatever the excludes file or a CACHEDIR.TAG skips is marked
+    /// as such. Inside a hidden folder the config mirror copied, each item is compared with the
+    /// mirror.
+    static func loadChildren(of node: BackupTreeNode, rules: ExcludeRules? = nil) -> [BackupTreeNode] {
         guard let url = node.url else { return [] }
         if let mirror = node.mirrorURL {
             return entries(in: url, includeHidden: true).map { entry in
@@ -183,22 +239,33 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                 return child
             }
         }
-        let insideLibrary = node.id == "home/Library"
-        let rules = ExcludeRules.load()
+        let library = node.id == "home/Library"
+        let insideListedLibrary = library && node.inherits == nil   // folder-list backup: Library is mirror-only
+        let rules = rules ?? ExcludeRules.load()
+        let mirrored = ["Fonts", "LaunchAgents"]
         return entries(in: url, includeHidden: true).map { entry in
-            var coverage = node.coverage
+            var coverage = node.inherits ?? node.coverage
             var detail: String?
+            var inherits: Coverage?
             let childURL = url.appending(path: entry.name)
-            if insideLibrary { coverage = ["Fonts", "LaunchAgents"].contains(entry.name) ? .mirrored : .notBackedUp }
-            if entry.isDirectory, coverage == .backedUp || coverage == .waiting,
-               let reason = rules.reason(for: childURL) {
-                coverage = .excluded
-                detail = reason
+            if insideListedLibrary { coverage = mirrored.contains(entry.name) ? .mirrored : .notBackedUp }
+            if coverage == .backedUp || coverage == .waiting {
+                if let reason = rules.reason(for: childURL, isDirectory: entry.isDirectory) {
+                    (coverage, detail) = library && mirrored.contains(entry.name)
+                        ? (.mirrored, "Skipped by the backup, copied via the config mirror") : (.excluded, reason)
+                } else if entry.isDirectory, rules.skipsSomethingInside(childURL) {
+                    (inherits, coverage, detail) = (coverage, .partial, partialDetail(coverage))
+                }
             }
             var child = BackupTreeNode(id: "\(node.id)/\(entry.name)", name: entry.name, detail: detail, coverage: coverage,
                                        url: childURL, isFile: !entry.isDirectory)
-            // Inside a partly backed-up folder, only the covered items need a tag; gray icons say the rest.
-            child.changesFromParent = node.coverage == .partial ? coverage != .notBackedUp : coverage != node.coverage
+            child.inherits = inherits
+            // Inside a partly backed-up folder, only the exceptions need a tag; icons say the rest.
+            if let base = node.inherits {
+                child.changesFromParent = coverage != base
+            } else {
+                child.changesFromParent = node.coverage == .partial ? coverage != .notBackedUp : coverage != node.coverage
+            }
             return child
         }
     }
@@ -273,7 +340,7 @@ extension BackupTreeNode.Coverage {
         case .partial: "Partly backed up"
         case .mirrored: "Via config mirror"
         case .notBackedUp: "Not backed up"
-        case .excluded: "Skipped: rebuildable"
+        case .excluded: "Skipped"
         case .backedUp, .waiting, .home: nil
         }
     }
@@ -365,7 +432,7 @@ struct CoverageView: View {
         }
     }
 
-    /// The shared folder list the backup script reads.
+    /// The shared folder list the backup script reads ("." is the whole home folder).
     static func configuredFolders() -> [String] {
         ((try? String(contentsOf: Paths.backupPathsFile, encoding: .utf8)) ?? "")
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -388,6 +455,7 @@ private struct CoverageHeader: View {
                     chip(.waiting, tree.count(.waiting), "waiting for first backup")
                     chip(.partial, tree.count(.partial), "partly backed up")
                     chip(.mirrored, tree.count(.mirrored), "config mirror")
+                    chip(.excluded, tree.count(.excluded), "skipped")
                     chip(.notBackedUp, tree.count(.notBackedUp), "not backed up")
                 }
             }
@@ -472,32 +540,129 @@ private struct CoverageRow: View {
 }
 
 /// The backup's skip rules, as restic-data-backup applies them: folders a build tool marked with
-/// CACHEDIR.TAG (--exclude-caches), and `$HOME/<folder>/**/<name>` lines in the excludes file.
+/// CACHEDIR.TAG (--exclude-caches), and the patterns in the excludes file, matched the way
+/// restic's filter package matches them. `$HOME` is expanded. A pattern matches a path and
+/// everything inside it. `**` spans any number of folders. A pattern without a leading `/` can
+/// start at any depth. A later `!pattern` puts back what an earlier one skipped.
 struct ExcludeRules: Sendable {
-    let named: [(root: String, name: String)]
-
-    static func load() -> ExcludeRules {
-        let home = (Paths.home.path(percentEncoded: false) as NSString).standardizingPath
-        let lines = ((try? String(contentsOf: Paths.excludesFile, encoding: .utf8)) ?? "").split(separator: "\n")
-        let named = lines.compactMap { raw -> (String, String)? in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("#"), let split = line.range(of: "/**/") else { return nil }
-            let root = String(line[..<split.lowerBound]).replacingOccurrences(of: "$HOME", with: home)
-            return (root, String(line[split.upperBound...]))
-        }
-        return ExcludeRules(named: named)
+    struct Rule: Sendable {
+        /// Path components; "/" first when anchored at the root, "**" kept as is.
+        let parts: [String]
+        let negated: Bool
+        /// Shown in Coverage for what this rule skips.
+        let reason: String
     }
 
-    /// Why the backup skips this folder, or nil if it does not.
-    func reason(for url: URL) -> String? {
-        let path = (url.path(percentEncoded: false) as NSString).standardizingPath
-        if FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("CACHEDIR.TAG")) {
-            return "Marked by its build tool (CACHEDIR.TAG); rebuilt from the project's files"
+    let rules: [Rule]
+
+    static let defaultReason = "Listed in the excludes file"
+    static let cacheReason = "Marked by its build tool (CACHEDIR.TAG); rebuilt from the project's files"
+
+    init(rules: [Rule]) { self.rules = rules }
+
+    /// Parses an excludes file. A "# Skipped: <reason>" comment line gives the reason for the
+    /// patterns below it, up to the next blank line.
+    init(text: String, home: String) {
+        var home = home
+        if home.count > 1, home.hasSuffix("/") { home.removeLast() }
+        var reason: String?
+        var rules: [Rule] = []
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { reason = nil; continue }
+            if line.hasPrefix("#") {
+                let comment = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+                if comment.hasPrefix("Skipped:") {
+                    reason = String(comment.dropFirst("Skipped:".count)).trimmingCharacters(in: .whitespaces)
+                }
+                continue
+            }
+            let negated = line.hasPrefix("!")
+            let pattern = String(negated ? line.dropFirst() : line[...])
+                .replacingOccurrences(of: "${HOME}", with: home)
+                .replacingOccurrences(of: "$HOME", with: home)
+            let parts = Self.split(pattern)
+            guard !parts.isEmpty else { continue }
+            rules.append(Rule(parts: parts, negated: negated, reason: reason.map(Self.sentence) ?? Self.defaultReason))
         }
-        let name = (path as NSString).lastPathComponent
-        if named.contains(where: { $0.name == name && path.hasPrefix($0.root + "/") }) {
-            return "Tool output, rebuilt from the project's files (excludes file)"
+        self.rules = rules
+    }
+
+    static func load(home: URL = Paths.home) -> ExcludeRules {
+        ExcludeRules(text: (try? String(contentsOf: Paths.excludesFile, encoding: .utf8)) ?? "",
+                     home: home.path(percentEncoded: false))
+    }
+
+    /// Why the backup skips this item, or nil if it does not.
+    func reason(for url: URL, isDirectory: Bool = true) -> String? {
+        let path = url.path(percentEncoded: false)
+        if isDirectory, FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("CACHEDIR.TAG")) {
+            return Self.cacheReason
         }
-        return nil
+        let parts = Self.split(path)
+        var skippedBy: Rule?
+        for rule in rules where Self.match(rule.parts, parts) {
+            skippedBy = rule.negated ? nil : (skippedBy ?? rule)
+        }
+        return skippedBy?.reason
+    }
+
+    /// Whether a rule for a specific place (no `**`) skips something inside this folder, which is
+    /// then only partly backed up. Names skipped at any depth (node_modules and the like) do not
+    /// count, or every folder would be "partly backed up".
+    func skipsSomethingInside(_ url: URL) -> Bool {
+        let parts = Self.split(url.path(percentEncoded: false))
+        let inside = rules.filter { rule in
+            !rule.negated && rule.parts.first == "/" && !rule.parts.contains("**") && rule.parts.count > parts.count
+                && Self.match(Array(rule.parts.prefix(parts.count)), parts)
+        }
+        if inside.contains(where: { $0.parts.count > parts.count + 1 }) { return true }
+        guard !inside.isEmpty else { return false }
+        // Rules one level down: check the items actually there (a later "!" may put them back).
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
+        return names.contains { name in
+            let child = url.appending(path: name)
+            var isDirectory: ObjCBool = false
+            FileManager.default.fileExists(atPath: child.path(percentEncoded: false), isDirectory: &isDirectory)
+            return reason(for: child, isDirectory: isDirectory.boolValue) != nil
+        }
+    }
+
+    // MARK: restic's matcher (internal/filter/filter.go, v0.19)
+
+    static func split(_ path: String) -> [String] {
+        let parts = path.split(separator: "/").map(String.init).filter { $0 != "." }
+        return path.hasPrefix("/") ? ["/"] + parts : parts
+    }
+
+    /// restic's `match`: an anchored pattern compares from the root, an unanchored one at any
+    /// offset; either matches when it covers a leading run of the path's components.
+    static func match(_ pattern: [String], _ path: [String]) -> Bool {
+        if let wildcard = pattern.firstIndex(of: "**") {
+            let prefix = Array(pattern[..<wildcard]), suffix = Array(pattern[(wildcard + 1)...])
+            var stars = 0
+            while stars <= path.count - pattern.count + 1 {
+                if match(prefix + Array(repeating: "*", count: stars) + suffix, path) { return true }
+                stars += 1
+            }
+            return false
+        }
+        if pattern.isEmpty { return path.isEmpty }
+        guard pattern.count <= path.count else { return false }
+        var minOffset = 0, maxOffset = path.count - pattern.count
+        if pattern[0] == "/" { maxOffset = 0 } else if path[0] == "/" { minOffset = 1 }
+        guard maxOffset >= minOffset else { return false }
+        for offset in stride(from: maxOffset, through: minOffset, by: -1)
+        where pattern.indices.allSatisfy({ fnmatch(pattern[$0], path[offset + $0], 0) == 0 }) {
+            return true
+        }
+        return false
+    }
+
+    /// "cache, rebuilt automatically" -> "Cache, rebuilt automatically"; "macOS data" stays as is.
+    static func sentence(_ text: String) -> String {
+        let firstWord = text.prefix { $0 != " " }
+        guard !firstWord.dropFirst().contains(where: \.isUppercase) else { return text }
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 }

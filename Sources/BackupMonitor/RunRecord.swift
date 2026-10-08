@@ -157,7 +157,12 @@ struct RunRecord: Identifiable, Hashable {
         if interrupted { return "Stopped before finishing: the Mac restarted, slept, or the job crashed" }
         switch (kind, outcome) {
         case (.backup, .start):
-            return "Started" + (detail.split(separator: " ").dropFirst().first.map { ", \($0) folders" } ?? "")
+            // "backup home" (the whole home folder) or "backup <n> folders" (a folder list).
+            switch detail.split(separator: " ").dropFirst().first {
+            case nil: return "Started"
+            case "home": return "Started, whole home folder"
+            case let count?: return "Started, \(count) folder\(count == "1" ? "" : "s")"
+            }
         case (.backup, .ok):
             // A note such as "1 file vanished while being read": deleted mid-backup, nothing missed.
             return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText + (quoted.map { " · \($0)" } ?? "")

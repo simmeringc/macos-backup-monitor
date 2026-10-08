@@ -20,3 +20,15 @@ import UserNotifications
         #expect(Audit.notificationItem(nil).status == .warn)
     }
 }
+
+/// Full Disk Access is proven by a snapshot that had to read Desktop: one listing Desktop itself
+/// (folder-list backup) or the whole home folder.
+@Suite struct ProtectedFolderProof {
+    private let home = URL(filePath: "/Users/me")
+
+    @Test func folderListOrWholeHome() {
+        #expect(Audit.readsProtectedFolders(["/Users/me/data", "/Users/me/Desktop"], home: home))
+        #expect(Audit.readsProtectedFolders(["/Users/me"], home: URL(filePath: "/Users/me/")))
+        #expect(!Audit.readsProtectedFolders(["/Users/me/data"], home: home))
+    }
+}

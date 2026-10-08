@@ -171,20 +171,72 @@ import Testing
     }
 }
 
-/// Coverage must show exactly what restic-data-backup skips.
+/// Coverage must show exactly what restic-data-backup skips, matched the way restic matches.
 @Suite struct SkipRules {
-    private let rules = ExcludeRules(named: [(root: "/Users/me/data", name: "node_modules"),
-                                             (root: "/Users/me/data", name: ".venv")])
+    private let rules = ExcludeRules(text: """
+        # A header comment is not a reason.
+        $HOME/data/**/node_modules
+        $HOME/data/**/.venv
+        """, home: "/Users/me")
 
     @Test func namedFoldersInsideTheirRoot() {
-        #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/app/node_modules")) != nil)
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/app/node_modules")) == ExcludeRules.defaultReason)
         #expect(rules.reason(for: URL(filePath: "/Users/me/data/py/.venv")) != nil)
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/node_modules")) != nil)          // ** can be empty
+        #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/node_modules/pkg/a.js")) != nil)   // and inside
     }
 
     @Test func sameNameElsewhereIsKept() {
         #expect(rules.reason(for: URL(filePath: "/Users/me/Applications/Some.app/Contents/Resources/node_modules")) == nil)
         #expect(rules.reason(for: URL(filePath: "/Users/me/database/node_modules")) == nil)
         #expect(rules.reason(for: URL(filePath: "/Users/me/data/web/build")) == nil)
+    }
+
+    @Test func homeWideNamesSpareAppBundles() {
+        let rules = ExcludeRules(text: """
+            # Skipped: tool output, rebuilt from the project's files
+            $HOME/**/node_modules
+            !$HOME/Applications
+            """, home: "/Users/me/")
+        #expect(rules.reason(for: URL(filePath: "/Users/me/.claude/skills/x/node_modules")) == "Tool output, rebuilt from the project's files")
+        #expect(rules.reason(for: URL(filePath: "/Users/me/Applications/Some.app/Contents/Resources/node_modules")) == nil)
+    }
+
+    @Test func laterNegationsPutThingsBack() {
+        let rules = ExcludeRules(text: """
+            # Skipped: app data
+            $HOME/Library/*
+            !$HOME/Library/Logs
+            $HOME/Library/Logs/*
+            !$HOME/Library/Logs/restic-data
+
+            $HOME/.zcompdump*
+            """, home: "/Users/me")
+        let home = URL(filePath: "/Users/me")
+        #expect(rules.reason(for: home.appending(path: "Library")) == nil)   // the folder itself, not its contents
+        #expect(rules.reason(for: home.appending(path: "Library/Caches")) == "App data")
+        #expect(rules.reason(for: home.appending(path: "Library/Logs")) == nil)
+        #expect(rules.reason(for: home.appending(path: "Library/Logs/DiagnosticReports/a.ips"), isDirectory: false) == "App data")
+        #expect(rules.reason(for: home.appending(path: "Library/Logs/restic-data/status.log"), isDirectory: false) == nil)
+        // A blank line ends the reason's block; globs match within one name.
+        #expect(rules.reason(for: home.appending(path: ".zcompdump-host-5.9"), isDirectory: false) == ExcludeRules.defaultReason)
+        #expect(rules.reason(for: home.appending(path: ".zshrc"), isDirectory: false) == nil)
+    }
+
+    @Test func reasonsReadAsSentences() {
+        #expect(ExcludeRules.sentence("cache, rebuilt automatically") == "Cache, rebuilt automatically")
+        #expect(ExcludeRules.sentence("macOS and app data") == "macOS and app data")
+    }
+
+    @Test func matcherFollowsRestic() {
+        func m(_ pattern: String, _ path: String) -> Bool { ExcludeRules.match(ExcludeRules.split(pattern), ExcludeRules.split(path)) }
+        #expect(m("foo", "/dir1/foo/dir2/file") && m("foo", "/dir/foo"))
+        #expect(!m("foo", "/dir/foobar") && !m("foo", "/barfoo"))
+        #expect(m("/bin", "/bin/bash") && !m("/bin", "/usr/bin/restic"))
+        #expect(m("b*ash", "/bin/bash") && !m("b*ash", "/bin/ash"))
+        #expect(m("foo/**/bar", "/dir1/foo/dir2/bar/file") && m("foo/**/bar", "/foo/bar/file") && m("foo/**/bar", "/tmp/foo/bar"))
+        #expect(m("/home/user/repos/**/target", "/home/user/repos/repo2_workspace/project1/target"))
+        #expect(!m("/home/user/repos/**/target", "/home/user/repos/repo3/src"))
     }
 
     @Test func cacheMarkerIsSkipped() throws {
@@ -194,7 +246,21 @@ import Testing
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("Signature: 8a477f597d28d172789f06886806bc55".utf8).write(to: marked.appending(path: "CACHEDIR.TAG"))
-        #expect(ExcludeRules(named: []).reason(for: marked) != nil)
-        #expect(ExcludeRules(named: []).reason(for: plain) == nil)
+        let none = ExcludeRules(rules: [])
+        #expect(none.reason(for: marked) == ExcludeRules.cacheReason)
+        #expect(none.reason(for: plain) == nil)
+    }
+}
+
+/// The status line "START backup ..." reads naturally for a folder list and for the whole home.
+@Suite struct StartSummary {
+    private func summary(_ detail: String) throws -> String {
+        try #require(RunRecord.parseLines("2026-10-08 15:00 START \(detail)").first).summary
+    }
+
+    @Test func wholeHomeAndFolderCounts() throws {
+        #expect(try summary("backup home") == "Started, whole home folder")
+        #expect(try summary("backup 13 folders") == "Started, 13 folders")
+        #expect(try summary("backup 1 folders") == "Started, 1 folder")
     }
 }

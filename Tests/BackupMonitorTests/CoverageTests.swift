@@ -223,4 +223,87 @@ import Testing
         #expect(BackupTreeNode.hasFiles(fixture.home.appending(path: ".claude/projects")))
         #expect(BackupTreeNode.hasFiles(fixture.base.appending(path: "missing")))   // unreadable counts as full
     }
+
+    // MARK: Whole home folder ("." in the folder list)
+
+    private static let wholeHomeExcludes = """
+        # Skipped: tool output
+        $HOME/**/node_modules
+        !$HOME/Applications
+
+        # Skipped: app data
+        $HOME/Library/*
+        !$HOME/Library/Logs
+        $HOME/Library/Logs/*
+        !$HOME/Library/Logs/restic-data
+
+        # Skipped: downloads
+        $HOME/.hermit
+        $HOME/.claude/sessions
+        """
+
+    private func wholeHome(_ fixture: Fixture, snapshot: Set<String>? = nil) throws -> (BackupTreeNode, ExcludeRules) {
+        for folder in ["Library/Logs/restic-data", "Library/Logs/Other", "Applications/A.app/node_modules", "data/web/node_modules"] {
+            try FileManager.default.createDirectory(at: fixture.home.appending(path: folder), withIntermediateDirectories: true)
+        }
+        let rules = ExcludeRules(text: Self.wholeHomeExcludes, home: fixture.home.path(percentEncoded: false))
+        return (BackupTreeNode.build(configured: ["."], snapshotPaths: snapshot, home: fixture.home, mirror: fixture.mirror, rules: rules), rules)
+    }
+
+    @Test func wholeHomeBacksUpEveryFolderBeyondTheSkipList() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let home = fixture.home.path(percentEncoded: false)
+        let (tree, _) = try wholeHome(fixture, snapshot: [home])
+        #expect(try child(tree, "Documents").coverage == .backedUp)
+        #expect(try child(tree, "Applications").coverage == .backedUp)
+        let library = try child(tree, "Library")
+        #expect(library.coverage == .partial && library.inherits == .backedUp)
+        // An older snapshot of a folder list: what it held stays backed up, the rest is waiting.
+        let (older, _) = try wholeHome(fixture, snapshot: ["\(home)/data"])
+        #expect(try child(older, "data").coverage == .backedUp)
+        #expect(try child(older, "Documents").coverage == .waiting)
+    }
+
+    @Test func wholeHomeLabelsSkippedItemsInsideFolders() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let (tree, rules) = try wholeHome(fixture)
+        let library = BackupTreeNode.loadChildren(of: try child(tree, "Library"), rules: rules)
+        let byName = Dictionary(uniqueKeysWithValues: library.map { ($0.name, $0) })
+        #expect(byName["Caches"]?.coverage == .excluded && byName["Caches"]?.detail == "App data")
+        #expect(byName["Caches"]?.changesFromParent == true)
+        #expect(byName["Fonts"]?.coverage == .mirrored)   // skipped by restic, still in the config mirror
+        let logs = try #require(byName["Logs"])
+        #expect(logs.coverage == .partial && logs.inherits == .backedUp)
+        let inLogs = BackupTreeNode.loadChildren(of: logs, rules: rules)
+        #expect(inLogs.map(\.coverage) == [.excluded, .backedUp])   // Other, restic-data
+        #expect(inLogs.last?.changesFromParent == false)
+        // Rebuildable names are skipped everywhere except inside app bundles.
+        let app = BackupTreeNode.loadChildren(of: try #require(BackupTreeNode.loadChildren(of: try child(tree, "Applications"), rules: rules).first),
+                                              rules: rules)
+        #expect(app.first { $0.name == "node_modules" }?.coverage == .backedUp)
+        let web = BackupTreeNode.loadChildren(of: try #require(BackupTreeNode.loadChildren(of: try child(tree, "data"), rules: rules).first),
+                                              rules: rules)
+        #expect(web.first { $0.name == "node_modules" }?.coverage == .excluded)
+    }
+
+    @Test func wholeHomeHiddenItemsAreBackedUpDirectly() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let (tree, rules) = try wholeHome(fixture)
+        let hidden = try child(tree, "Hidden files and folders")
+        #expect(hidden.coverage == .partial)
+        #expect(hidden.detail == "6 backed up directly (1 in part), 1 skipped")
+        #expect(try child(hidden, ".hermit").coverage == .excluded && child(hidden, ".hermit").detail == "Downloads")
+        #expect(try child(hidden, ".zshrc").coverage == .backedUp && child(hidden, ".zshrc").mirrorURL == nil)
+        #expect(try child(hidden, ".gitconfig-local").coverage == .backedUp)   // the mirror never copied it
+        #expect(try child(hidden, "Brewfile").coverage == .mirrored)
+        let claude = try child(hidden, ".claude")
+        #expect(claude.coverage == .partial)
+        let inside = BackupTreeNode.loadChildren(of: claude, rules: rules)
+        #expect(inside.first { $0.name == "sessions" }?.coverage == .excluded)
+        #expect(inside.first { $0.name == "projects" }?.coverage == .backedUp)
+        #expect(hidden.fixedChildren?.contains { $0.name == ".app.sock" } == false)
+    }
 }

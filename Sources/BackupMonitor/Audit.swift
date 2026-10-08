@@ -108,13 +108,20 @@ enum Audit {
             return AuditItem(id: "fda", title: title, status: .fail,
                              detail: "The last backup couldn't read some files. Re-grant Full Disk Access to restic's current Homebrew path.")
         }
-        let desktop = Paths.home.appending(path: "Desktop").path(percentEncoded: false)
-        guard let latestSnapshot, latestSnapshot.paths.contains(desktop) else {
+        guard let latestSnapshot, readsProtectedFolders(latestSnapshot.paths) else {
             return AuditItem(id: "fda", title: title, status: .warn,
                              detail: "Not verified yet: no finished snapshot includes Desktop, Documents, Downloads or Photos.")
         }
         return AuditItem(id: "fda", title: title, status: .pass,
                          detail: "Snapshot \(latestSnapshot.shortID) read Desktop, Documents, Downloads and Photos without errors.")
+    }
+
+    /// Whether a snapshot of these paths had to read Desktop (and the other protected folders):
+    /// it lists Desktop itself or the whole home folder.
+    static func readsProtectedFolders(_ paths: [String], home: URL = Paths.home) -> Bool {
+        var root = home.path(percentEncoded: false)
+        if root.count > 1, root.hasSuffix("/") { root.removeLast() }
+        return paths.contains(root) || paths.contains(root + "/Desktop")
     }
 
     private static func claudeRules() -> AuditItem {
