@@ -17,7 +17,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, via config mirror, not backed up (judged against the latest snapshot) |
 | Schedule | The two launchd jobs, retention, every backup script (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
-| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain; the monthly data checks and restore tests |
+| Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed; the monthly data checks and restore tests |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.

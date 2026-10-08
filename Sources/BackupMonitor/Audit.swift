@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// One line of the Security audit: a claim about the setup and whether it held when checked.
 struct AuditItem: Identifiable {
@@ -17,6 +18,7 @@ enum Audit {
         async let pinned = Shell.run("/opt/homebrew/bin/brew", ["list", "--pinned"])
         async let version = Restic.version()
         async let keychain = keychainCheck()
+        async let notifications = notificationCheck()
         var items = await key
         items.append(fullDiskAccess(lastBackup: lastBackup, latestSnapshot: latestSnapshot))
         let pinnedList = await pinned.output.split(separator: "\n").map(String.init)
@@ -28,6 +30,7 @@ enum Audit {
                                    : "restic \(resticVersion) can be upgraded by a plain `brew upgrade`. Run `brew pin restic`."))
         items.append(claudeRules())
         items.append(await keychain)
+        items.append(await notifications)
         return items
     }
 
@@ -137,6 +140,39 @@ enum Audit {
                          status: missing.isEmpty ? .pass : .fail,
                          detail: missing.isEmpty ? "The backup password and backup key are in the login keychain, never in plain files."
                                                  : "Missing: \(missing.joined(separator: ", ")).")
+    }
+
+    /// Every backup alert is a macOS notification: if Backup Monitor may not post them, a failing
+    /// backup goes unnoticed.
+    private static func notificationCheck() async -> AuditItem {
+        // Outside an app bundle (swift run, tests) there is no notification center to ask.
+        guard Bundle.main.bundleIdentifier != nil else { return notificationItem(nil) }
+        let status = await withCheckedContinuation { (done: CheckedContinuation<UNAuthorizationStatus, Never>) in
+            UNUserNotificationCenter.current().getNotificationSettings { done.resume(returning: $0.authorizationStatus) }
+        }
+        return notificationItem(status)
+    }
+
+    static func notificationItem(_ status: UNAuthorizationStatus?) -> AuditItem {
+        let title = "Backup alerts can reach you"
+        let settings = "System Settings > Notifications > Backup Monitor"
+        switch status {
+        case .authorized:
+            return AuditItem(id: "notifications", title: title, status: .pass,
+                             detail: "Notifications are allowed, so failed, late or incomplete backups show an alert.")
+        case .provisional:
+            return AuditItem(id: "notifications", title: title, status: .pass,
+                             detail: "Alerts are delivered quietly to Notification Center. For banners, turn on Allow Notifications in \(settings).")
+        case .denied:
+            return AuditItem(id: "notifications", title: title, status: .fail,
+                             detail: "Notifications are turned off, so backup alerts are dropped silently. Turn on Allow Notifications in \(settings).")
+        case .notDetermined:
+            return AuditItem(id: "notifications", title: title, status: .warn,
+                             detail: "macOS hasn't asked yet. Quit and reopen Backup Monitor to get the prompt, or allow it in \(settings).")
+        default:
+            return AuditItem(id: "notifications", title: title, status: .warn,
+                             detail: "Could not read the notification setting. Check \(settings).")
+        }
     }
 
     private static func keychainSecret(_ name: String) async -> String? {

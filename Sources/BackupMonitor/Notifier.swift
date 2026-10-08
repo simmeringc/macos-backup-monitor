@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import ServiceManagement
 import UserNotifications
 
@@ -16,7 +17,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            // Security checks the setting live; this leaves a trace in Console for the first ask.
+            let log = Logger(subsystem: "com.simmeringc.backup-monitor", category: "notifications")
+            if let error {
+                log.error("Notification permission request failed: \(error.localizedDescription, privacy: .public)")
+            } else if !granted {
+                log.notice("Notifications are not allowed; backup alerts will not show")
+            }
+        }
         enableOpenAtLoginOnFirstRun()
     }
 
