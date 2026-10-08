@@ -15,7 +15,7 @@ struct BackupScript: Identifiable, Sendable {
     var id: String { relativePath }
     var url: URL { Paths.home.appending(path: relativePath) }
     /// The copy the config mirror keeps in ~/data, which the backup carries to B2.
-    var mirrorURL: URL { ScheduleView.mirrorURL.appending(path: "home/\(relativePath)") }
+    var mirrorURL: URL { Paths.mirrorURL(forHomeRelative: relativePath) }
 
     private static func script(_ name: String, _ cadence: String, _ summary: String,
                                activity: @escaping @Sendable (RunRecord) -> Bool = { _ in false }) -> BackupScript {

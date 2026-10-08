@@ -26,6 +26,21 @@ enum Paths {
     static let watchdogJob = "com.simmeringc.restic-data-watchdog"
     static let jobInterval: TimeInterval = 3600
 
+    /// The config mirror restic-data-configs writes into ~/data, which the backup carries to B2.
+    static let configMirror = home.appending(path: "data/config-mirror/devices/My Mac/live")
+
+    /// The mirror's name for a top-level item of home: the leading dot is dropped so nothing in
+    /// ~/data is hidden (~/.claude is home/claude). Names further down keep their dots.
+    static func mirrorName(_ name: String) -> String {
+        name.hasPrefix(".") ? String(name.dropFirst()) : name
+    }
+
+    /// Where the mirror keeps a path relative to home: ".local/bin/x" is "home/local/bin/x".
+    static func mirrorURL(forHomeRelative path: String) -> URL {
+        let parts = path.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return configMirror.appending(path: "home/" + ([mirrorName(parts[0])] + parts.dropFirst()).joined(separator: "/"))
+    }
+
     static let bucket = "my-mac-backup"
     static let endpoint = "s3.us-west-001.backblazeb2.com"
 }

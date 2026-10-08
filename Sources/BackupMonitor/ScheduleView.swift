@@ -92,7 +92,7 @@ struct ScheduleView: View {
         .navigationTitle("Schedule")
     }
 
-    nonisolated static let mirrorURL = Paths.home.appending(path: "data/config-mirror/devices/My Mac/live")
+    nonisolated static let mirrorURL = Paths.configMirror
 
     private static func readMirror() async -> MirrorInfo {
         await Task.detached {

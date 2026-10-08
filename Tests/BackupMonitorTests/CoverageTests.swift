@@ -27,11 +27,13 @@ import Testing
                 try Data("x".utf8).write(to: home.appending(path: file))
             }
             try Self.makeSocket(at: home.appending(path: ".app.sock").path(percentEncoded: false))
-            // What restic-data-configs copied.
-            for folder in [".config/fish", ".claude/projects/p1/memory"] {
+            // What restic-data-configs copied: top-level names lose their dot, names below keep it.
+            // A leftover dotted copy (the old layout) and a bot's folder must not count.
+            for folder in ["config/fish", "claude/projects/p1/memory", ".hermit", "hermit-bot/skills"] {
                 try FileManager.default.createDirectory(at: mirror.appending(path: folder), withIntermediateDirectories: true)
             }
-            for file in [".zshrc", ".config/fish/config.fish", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/projects/p1/memory/m.md"] {
+            for file in ["zshrc", "config/fish/config.fish", "claude/CLAUDE.md", "claude/settings.json", "claude/projects/p1/memory/m.md",
+                         ".hermit/x.json", "hermit-bot/skills/s.md"] {
                 try Data("x".utf8).write(to: mirror.appending(path: file))
             }
             try Data("x".utf8).write(to: base.appending(path: "Brewfile"))
@@ -128,19 +130,19 @@ import Testing
         defer { fixture.remove() }
         // Every project now has memory, so every project folder is in the mirror, but no
         // transcript is: projects and .claude are still only partly copied.
-        let memory = ".claude/projects/p2/memory"
-        try FileManager.default.createDirectory(at: fixture.home.appending(path: memory), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.mirror.appending(path: memory), withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: fixture.home.appending(path: memory + "/m.md"))
-        try Data("x".utf8).write(to: fixture.mirror.appending(path: memory + "/m.md"))
+        let memory = "/projects/p2/memory"
+        try FileManager.default.createDirectory(at: fixture.home.appending(path: ".claude" + memory), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.mirror.appending(path: "claude" + memory), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.home.appending(path: ".claude" + memory + "/m.md"))
+        try Data("x".utf8).write(to: fixture.mirror.appending(path: "claude" + memory + "/m.md"))
         let claude = try child(try child(fixture.tree(), "Hidden files and folders"), ".claude")
         #expect(claude.coverage == .partial)
         let projects = try #require(BackupTreeNode.loadChildren(of: claude).first { $0.name == "projects" })
         #expect(projects.coverage == .partial)
         #expect(projects.detail == "Copied: p1, p2; 2 folders only in part")
-        #expect(BackupTreeNode.fullyCopied(fixture.home.appending(path: ".config"), into: fixture.mirror.appending(path: ".config")))
+        #expect(BackupTreeNode.fullyCopied(fixture.home.appending(path: ".config"), into: fixture.mirror.appending(path: "config")))
         #expect(!BackupTreeNode.fullyCopied(fixture.home.appending(path: ".claude/projects"),
-                                            into: fixture.mirror.appending(path: ".claude/projects")))
+                                            into: fixture.mirror.appending(path: "claude/projects")))
     }
 
     @Test func linksAreJudgedAsLinks() throws {
@@ -149,7 +151,7 @@ import Testing
         let fm = FileManager.default
         // A dangling link the mirror copied, and a link to a folder it did not.
         try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
-        try fm.createSymbolicLink(atPath: fixture.mirror.appending(path: ".gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
+        try fm.createSymbolicLink(atPath: fixture.mirror.appending(path: "gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
         try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".hermit-link").path(percentEncoded: false),
                                   withDestinationPath: fixture.home.appending(path: ".hermit").path(percentEncoded: false))
         let hidden = try child(fixture.tree(), "Hidden files and folders")
@@ -169,10 +171,21 @@ import Testing
         try fm.createDirectory(at: fixture.home, withIntermediateDirectories: true)
         try fm.createDirectory(at: fixture.mirror, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: fixture.home.appending(path: ".zshrc"))
-        try Data("x".utf8).write(to: fixture.mirror.appending(path: ".zshrc"))
+        try Data("x".utf8).write(to: fixture.mirror.appending(path: "zshrc"))
         #expect(try child(fixture.tree(), "Hidden files and folders").coverage == .partial)
         try Data("x".utf8).write(to: fixture.base.appending(path: "Brewfile"))
         #expect(try child(fixture.tree(), "Hidden files and folders").coverage == .mirrored)
+    }
+
+    @Test func mirrorNamesDropOnlyTheTopLevelDot() {
+        #expect(Paths.mirrorName(".claude") == "claude" && Paths.mirrorName("Library") == "Library")
+        #expect(Paths.mirrorURL(forHomeRelative: ".local/bin/restic-data").path(percentEncoded: false)
+            .hasSuffix("/live/home/local/bin/restic-data"))
+        #expect(Paths.mirrorURL(forHomeRelative: ".config/fish/.hidden").path(percentEncoded: false)
+            .hasSuffix("/live/home/config/fish/.hidden"))
+        #expect(Paths.mirrorURL(forHomeRelative: "Library/LaunchAgents/a.plist").path(percentEncoded: false)
+            .hasSuffix("/live/home/Library/LaunchAgents/a.plist"))
+        #expect(BackupScript.wrapper.mirrorURL.path(percentEncoded: false).hasSuffix("/live/home/local/bin/restic-data"))
     }
 
     @Test func foldersOutsideTheMirrorStayNotBackedUp() throws {

@@ -60,7 +60,8 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         return root
     }
 
-    nonisolated static let mirrorHome = Paths.home.appending(path: "data/config-mirror/devices/My Mac/live/home")
+    /// The mirror's copy of home. Top-level names there have no leading dot (see Paths.mirrorName).
+    nonisolated static let mirrorHome = Paths.configMirror.appending(path: "home")
 
     /// Every hidden file and folder in the home folder, plus the Brewfile. The backup's folder list
     /// leaves them out; the config mirror copies some (shell, app settings, Claude setup, scripts)
@@ -72,7 +73,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             if configured.contains(entry.name) {
                 return BackupTreeNode(id: id, name: entry.name, coverage: status(entry.name), url: url, isFile: !entry.isDirectory)
             }
-            return mirrorNode(entry, id: id, url: url, mirror: mirror)
+            return mirrorNode(entry, id: id, url: url, copy: mirror.appending(path: Paths.mirrorName(entry.name)))
         }
         let partly = nodes.filter { $0.coverage == .partial }.count
         let copied = nodes.filter { $0.coverage == .mirrored }.count + partly
@@ -95,8 +96,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
 
     /// A hidden item marked by how much of it the config mirror holds: all of it, part of it (a
     /// folder some of whose contents, at any depth, were not copied), or none.
-    private static func mirrorNode(_ entry: Entry, id: String, url: URL, mirror: URL) -> BackupTreeNode {
-        let copy = mirror.appending(path: entry.name)
+    private static func mirrorNode(_ entry: Entry, id: String, url: URL, copy: URL) -> BackupTreeNode {
         guard let copyType = itemType(copy) else {
             let empty = entry.isDirectory && !hasFiles(url)
             return BackupTreeNode(id: id, name: entry.name, detail: empty ? "Empty: nothing to copy" : nil,
@@ -173,7 +173,8 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         guard let url = node.url else { return [] }
         if let mirror = node.mirrorURL {
             return entries(in: url, includeHidden: true).map { entry in
-                var child = mirrorNode(entry, id: "\(node.id)/\(entry.name)", url: url.appending(path: entry.name), mirror: mirror)
+                var child = mirrorNode(entry, id: "\(node.id)/\(entry.name)", url: url.appending(path: entry.name),
+                                       copy: mirror.appending(path: entry.name))   // below the top level, names keep their dots
                 child.changesFromParent = node.coverage == .partial ? child.coverage != .notBackedUp : child.coverage != node.coverage
                 return child
             }
