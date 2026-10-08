@@ -23,20 +23,22 @@ struct RestoreProgress: Decodable, Sendable {
 }
 
 extension Restic {
-    /// The immediate children of `directory` in a snapshot. Empty when the snapshot does not
-    /// contain the folder.
-    static func list(_ snapshot: String, directory: String) async throws -> [SnapshotNode] {
+    /// The immediate children of `directory` in a snapshot. `exists` is false when the snapshot
+    /// does not contain the folder, which restic reports as an empty listing.
+    static func list(_ snapshot: String, directory: String) async throws -> (exists: Bool, children: [SnapshotNode]) {
         let data = try await run(["ls", snapshot, directory])
-        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
-            guard line.contains("\"message_type\":\"node\""),
-                  let node = try? decoder.decode(SnapshotNode.self, from: Data(line.utf8)),
-                  (node.path as NSString).deletingLastPathComponent == directory else { return nil }
-            return node
+        var exists = false
+        var children: [SnapshotNode] = []
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("\"message_type\":\"node\"") {
+            guard let node = try? decoder.decode(SnapshotNode.self, from: Data(line.utf8)) else { continue }
+            if node.path == directory { exists = true }
+            if (node.path as NSString).deletingLastPathComponent == directory { children.append(node) }
         }
+        return (exists, children)
     }
 
     /// Files and bytes under a folder in a snapshot (`ls --recursive`), reported while counting.
-    /// Reads only the local tree cache, so it downloads nothing from B2.
+    /// Folder listings come from restic's local cache; B2 is only asked for the file list.
     static func measure(_ snapshot: String, path: String,
                         progress: @escaping @Sendable (Int, Int64) -> Void) async throws -> (files: Int, bytes: Int64) {
         struct Entry: Decodable { let type: String?; let size: Int64? }
@@ -82,8 +84,8 @@ struct FileVersion: Identifiable, Hashable {
 }
 
 enum VersionSearch {
-    /// Lists the file's folder in every snapshot, four at a time, newest first. Tree data comes
-    /// from the local cache, so this downloads nothing from B2.
+    /// Lists the file's folder in every snapshot, four at a time, newest first. Folder listings come
+    /// from restic's local cache; B2 is only asked for the file list.
     static func run(path: String, in snapshots: [Snapshot],
                     progress: @escaping @MainActor (Int, [FileVersion]) -> Void) async {
         let directory = (path as NSString).deletingLastPathComponent
@@ -95,7 +97,7 @@ enum VersionSearch {
             func addNext() {
                 guard let snapshot = pending.popFirst() else { return }
                 group.addTask {
-                    let nodes = (try? await Restic.list(snapshot.id, directory: directory)) ?? []
+                    let nodes = (try? await Restic.list(snapshot.id, directory: directory))?.children ?? []
                     return (snapshot, nodes.first { $0.name == name && !$0.isDirectory })
                 }
             }
@@ -150,6 +152,7 @@ final class RestoreJob: Identifiable {
     /// `~/Downloads/2026-10-07_restore-c3b67e1c`, then `-2`, `-3`.
     static func defaultDestination(for snapshot: Snapshot, in parent: URL) -> URL {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         let base = "\(formatter.string(from: snapshot.time))_restore-\(snapshot.shortID)"
         var candidate = parent.appending(path: base)
@@ -165,6 +168,12 @@ final class RestoreJob: Identifiable {
         destination = Self.defaultDestination(for: snapshot, in: parent)
     }
 
+    /// Free space on the volume the restore writes to, which may not be the startup disk.
+    var freeSpace: Int64? {
+        (try? destination.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
     func measure() {
         task?.cancel()
         phase = .measuring
@@ -176,7 +185,11 @@ final class RestoreJob: Identifiable {
                     let base = (files, bytes)
                     do {
                         let result = try await Restic.measure(snapshot.id, path: item.path) { count, size in
-                            Task { @MainActor in self.files = base.0 + count; self.bytes = base.1 + size }
+                            // Late updates must not overwrite the final count.
+                            Task { @MainActor in
+                                guard self.phase == .measuring, base.0 + count > self.files else { return }
+                                self.files = base.0 + count; self.bytes = base.1 + size
+                            }
                         }
                         files += result.files
                         bytes += result.bytes
@@ -202,57 +215,84 @@ final class RestoreJob: Identifiable {
         phase = .restoring
         startedAt = .now
         progress = RestoreProgress(percentDone: 0, totalFiles: files, filesRestored: 0, totalBytes: bytes, bytesRestored: 0)
-        let arguments = ["restore", "\(snapshot.id):\(directory)", "--target", destination.path(percentEncoded: false), "--json"]
+        // --retry-lock waits out the daily cleanup (under a minute) instead of failing at once.
+        let arguments = ["restore", "\(snapshot.id):\(directory)", "--target", destination.path(percentEncoded: false),
+                         "--json", "--retry-lock", "2m"]
             + items.flatMap { ["--include", "/" + Restic.escapeGlob($0.name)] }
         /// Written by the reader thread, read on the main actor after the process exits.
-        final class Collected: @unchecked Sendable { var progress: RestoreProgress?; var errors: [String] = [] }
+        final class Collected: @unchecked Sendable {
+            var progress: RestoreProgress?
+            var errors: [String] = []
+            var exitMessage: String?
+        }
         let collected = Collected()
+        Self.current = self
         task = Task {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let result = await Shell.stream(Paths.resticWrapper.path(percentEncoded: false), arguments) { line in
                 guard let data = line.data(using: .utf8) else { return }
+                // Live updates are dropped once the run has finished, so the final values stand.
                 if line.contains("\"message_type\":\"status\"") || line.contains("\"message_type\":\"summary\"") {
                     if let update = try? decoder.decode(RestoreProgress.self, from: data) {
                         collected.progress = update
-                        Task { @MainActor in self.progress = update }
+                        Task { @MainActor in if self.phase == .restoring { self.progress = update } }
                     }
-                } else if line.contains("\"message_type\":\"error\"") || line.contains("\"message_type\":\"exit_error\"") {
+                } else if line.contains("\"message_type\":\"exit_error\"") {
+                    collected.exitMessage = Self.errorMessage(data) ?? line
+                } else if line.contains("\"message_type\":\"error\"") {
                     let message = Self.errorMessage(data) ?? line
                     collected.errors.append(message)
-                    Task { @MainActor in self.errors.append(message) }
+                    Task { @MainActor in if self.phase == .restoring { self.errors = collected.errors } }
                 }
             }
             if let last = collected.progress { progress = last }
             errors = collected.errors
-            finish(status: result.status, stderr: result.errorOutput)
+            finish(status: result.status, exitMessage: collected.exitMessage, stderr: result.errorOutput)
         }
     }
+
+    /// The restore running now, so quitting the app can stop it instead of orphaning restic.
+    static weak var current: RestoreJob?
 
     func stop() {
         task?.cancel()
         if phase == .measuring { phase = .stopped }
     }
 
-    private func finish(status: Int32, stderr: String) {
+    /// Called as the app quits: stops restic and records it, since `finish` will not run.
+    func stopForQuit() {
+        guard phase == .restoring else { return }
+        task?.cancel()
+        RestoreLog.write("WARN", "\(logSummary)  \(progress?.bytesRestored ?? 0) bytes  \(elapsed)s  \"stopped because Backup Monitor quit\"")
+    }
+
+    private var logSummary: String {
+        "restore \(items.count) item\(items.count == 1 ? "" : "s") from \(snapshot.shortID) to \((destination.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)"
+    }
+
+    private var elapsed: Int { Int(Date.now.timeIntervalSince(startedAt)) }
+
+    /// restic restore exits 1 both when nothing could be done and when some files failed; the
+    /// per-file error lines and the restored count tell the two apart.
+    private func finish(status: Int32, exitMessage: String?, stderr: String) {
         finishedAt = .now
-        let seconds = Int(Date.now.timeIntervalSince(startedAt))
         let restored = progress?.bytesRestored ?? 0
-        let summary = "restore \(items.count) item\(items.count == 1 ? "" : "s") from \(snapshot.shortID) to \((destination.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)"
+        let partial = !errors.isEmpty && (progress?.filesRestored ?? 0) > 0
         if task?.isCancelled == true {
             phase = .stopped
-            RestoreLog.write("WARN", "\(summary)  \(restored) bytes  \(seconds)s  \"stopped before finishing\"")
+            RestoreLog.write("WARN", "\(logSummary)  \(restored) bytes  \(elapsed)s  \"stopped before finishing\"")
         } else if status == 0 && errors.isEmpty {
             phase = .finished
-            RestoreLog.write("OK  ", "\(summary)  \(restored) bytes  \(seconds)s")
-        } else if status == 0 || status == 3 {
+            RestoreLog.write("OK  ", "\(logSummary)  \(restored) bytes  \(elapsed)s")
+        } else if status == 0 || (status == 1 && partial) {
             phase = .finished
-            RestoreLog.write("WARN", "\(summary)  \(restored) bytes  \(seconds)s  \"\(errors.count) files couldn't be restored\"")
+            RestoreLog.write("WARN", "\(logSummary)  \(restored) bytes  \(elapsed)s  \"\(errors.count) file\(errors.count == 1 ? "" : "s") couldn't be restored\"")
         } else {
-            let reason = status == 11 ? "The repository is locked by the monthly integrity check. Try again when it finishes."
-                : errors.last ?? Restic.lastLine(stderr) ?? "restic exited \(status)"
+            let reason = status == 11 ? "The repository is locked by the integrity check, which can take 15 minutes. Try again when it finishes."
+                : exitMessage ?? errors.last ?? Restic.lastLine(stderr) ?? "restic exited \(status)"
             phase = .failed(reason)
-            RestoreLog.write("FAIL", "\(summary)  \(seconds)s  \"\(reason.replacingOccurrences(of: "\"", with: "'"))\"")
+            RestoreLog.write("FAIL", "\(logSummary)  \(elapsed)s  \"\(reason.replacingOccurrences(of: "\"", with: "'"))\"")
         }
     }
 

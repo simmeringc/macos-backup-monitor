@@ -9,6 +9,7 @@ struct MenuPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if model.isBackingUp { RunningProgress() }
+            if let job = model.restoreJob, job.phase == .restoring { RestoreProgressRow(job: job) }
             Divider()
             facts
             if !model.recentFailures.isEmpty { failures }
@@ -80,6 +81,19 @@ struct MenuPanel: View {
             }
             .keyboardShortcut("o")
             .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// A restore running in the window, shown here so it is visible from the menu bar.
+private struct RestoreProgressRow: View {
+    let job: RestoreJob
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Restoring \(job.title)", systemImage: "clock.arrow.circlepath").font(.callout.weight(.semibold))
+            ProgressView(value: job.progress?.percentDone ?? 0)
+            Text("\(Int((job.progress?.percentDone ?? 0) * 100))% · \(Format.bytes(job.progress?.bytesRestored ?? 0)) of \(Format.bytes(job.progress?.totalBytes ?? job.bytes))")
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 }

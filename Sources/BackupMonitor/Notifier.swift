@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         enableOpenAtLoginOnFirstRun()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        RestoreJob.current?.stopForQuit()
+    }
+
     /// Open at login is on by default: switched on once, on the first run, so turning it off
     /// later in Schedule is respected.
     private func enableOpenAtLoginOnFirstRun() {

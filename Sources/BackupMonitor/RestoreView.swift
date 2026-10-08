@@ -12,12 +12,12 @@ struct RestoreView: View {
     @State private var snapshotID: Snapshot.ID?
     @State private var directory = RestoreView.home
     @State private var nodes: [SnapshotNode] = []
+    @State private var exists = true
     @State private var loading = false
     @State private var error: String?
     @State private var selection = Set<SnapshotNode.ID>()
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\SnapshotNode.name, comparator: .localizedStandard)]
-    @State private var job: RestoreJob?
 
     static let home = (Paths.home.path(percentEncoded: false) as NSString).standardizingPath
 
@@ -70,7 +70,7 @@ struct RestoreView: View {
                 RestoreInspector(node: node, snapshot: snapshot) { version in
                     // That version's size and date, not the one shown in the browser.
                     let item = SnapshotNode(name: node.name, type: node.type, path: node.path, size: version.size, mtime: version.modified)
-                    job = RestoreJob(snapshot: version.newest, directory: directory, items: [item])
+                    model.restoreJob = RestoreJob(snapshot: version.newest, directory: directory, items: [item])
                 } restore: {
                     beginRestore(selection)
                 }
@@ -90,7 +90,7 @@ struct RestoreView: View {
                 .help(selection.isEmpty ? "Select files or folders to restore" : "Restore the selected items")
             }
         }
-        .sheet(item: $job) { job in RestoreSheet(job: job) }
+        .sheet(item: Binding(get: { model.restoreJob }, set: { model.restoreJob = $0 })) { job in RestoreSheet(job: job) }
         .task(id: "\(snapshot?.id ?? "")|\(directory)") { await load() }
         .onAppear {
             if let start { directory = start.directory }
@@ -106,9 +106,12 @@ struct RestoreView: View {
             ProgressView("Reading the snapshot…")
         } else if let error {
             ContentUnavailableView("Couldn't read this folder", systemImage: "exclamationmark.icloud", description: Text(error))
+        } else if !exists && !loading {
+            ContentUnavailableView("Not in this snapshot", systemImage: "folder.badge.questionmark",
+                                   description: Text("This snapshot has nothing at \((directory as NSString).abbreviatingWithTildeInPath). Pick another snapshot or go up a folder."))
         } else if nodes.isEmpty && !loading {
-            ContentUnavailableView("Not in this snapshot", systemImage: "folder",
-                                   description: Text("This snapshot has nothing at \((directory as NSString).abbreviatingWithTildeInPath)."))
+            ContentUnavailableView("Empty folder", systemImage: "folder",
+                                   description: Text("This folder was empty when the snapshot was taken."))
         } else if rows.isEmpty {
             ContentUnavailableView.search(text: search)
         }
@@ -120,12 +123,15 @@ struct RestoreView: View {
         error = nil
         selection = []
         do {
-            nodes = try await Restic.list(snapshot.id, directory: directory)
+            let listing = try await Restic.list(snapshot.id, directory: directory)
+            exists = listing.exists
+            nodes = listing.children
             if let id = start?.selection, nodes.contains(where: { $0.id == id }) { selection = [id] }
         } catch is CancellationError {
             return
         } catch {
             nodes = []
+            exists = true
             self.error = error.localizedDescription
         }
         loading = false
@@ -134,7 +140,7 @@ struct RestoreView: View {
     private func beginRestore(_ ids: Set<SnapshotNode.ID>) {
         let items = nodes.filter { ids.contains($0.id) }
         guard let snapshot, !items.isEmpty else { return }
-        job = RestoreJob(snapshot: snapshot, directory: directory, items: items)
+        model.restoreJob = RestoreJob(snapshot: snapshot, directory: directory, items: items)
     }
 
     private func icon(for node: SnapshotNode) -> NSImage {
@@ -276,6 +282,7 @@ private struct RestoreInspector: View {
     @State private var checked = 0
     @State private var searching = false
     @State private var searched = false
+    @State private var searchTask: Task<Void, Never>?
 
     var body: some View {
         List {
@@ -294,8 +301,8 @@ private struct RestoreInspector: View {
             if !node.isDirectory {
                 Section {
                     if !searched && !searching {
-                        Button("Find Versions") { Task { await search() } }
-                        Text("Checks all \(model.snapshots.count) snapshots for other versions of this file. Reads the local cache, so it downloads nothing.")
+                        Button("Find Versions") { searchTask = Task { await search() } }
+                        Text("Checks all \(model.snapshots.count) snapshots for other versions of this file. Uses restic's local cache, so it downloads almost nothing.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if searching {
@@ -318,18 +325,23 @@ private struct RestoreInspector: View {
             }
         }
         .task(id: node.id) {
+            // A search for the previous file must not fill in this one.
+            searchTask?.cancel()
             versions = []; checked = 0; searching = false; searched = false
         }
+        .onDisappear { searchTask?.cancel() }
     }
 
     private func search() async {
         searching = true
         await VersionSearch.run(path: node.path, in: model.snapshots) { count, found in
+            guard !Task.isCancelled else { return }
             checked = count
             versions = found
         }
+        guard !Task.isCancelled else { return }
         searching = false
-        searched = !Task.isCancelled
+        searched = true
     }
 }
 
@@ -366,7 +378,7 @@ struct RestoreSheet: View {
     @Environment(\.dismiss) private var dismiss
     let job: RestoreJob
 
-    private var freeSpace: Int64? { model.diskFree }
+    private var freeSpace: Int64? { job.freeSpace }
     private var tooBig: Bool { freeSpace.map { job.bytes > $0 } ?? false }
 
     var body: some View {
@@ -427,7 +439,7 @@ struct RestoreSheet: View {
         if job.phase == .ready || job.phase == .measuring {
             VStack(alignment: .leading, spacing: 6) {
                 if tooBig, let freeSpace {
-                    Label("Not enough free space: this needs \(Format.bytes(job.bytes)) and the Mac has \(Format.bytes(freeSpace)) free.",
+                    Label("Not enough free space: this needs \(Format.bytes(job.bytes)) and the destination has \(Format.bytes(freeSpace)) free.",
                           systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 } else if job.bytes > 50_000_000_000 {
                     Label("Large download. B2's daily download cap stops a restore partway once it is reached; check the cap in the B2 console first.",
@@ -457,11 +469,16 @@ struct RestoreSheet: View {
                 .foregroundStyle(job.errors.isEmpty ? .green : .orange)
             errorList
         case .stopped:
-            Label("Stopped. Anything restored so far is in the folder above.", systemImage: "stop.circle.fill")
-                .foregroundStyle(.secondary)
+            Label("Stopped. restic creates each file at full size before filling it in, so files in the folder above may be incomplete. Delete the folder, or restore again.",
+                  systemImage: "stop.circle.fill")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
         case .failed(let reason):
             Label(reason, systemImage: "xmark.octagon.fill").foregroundStyle(.red).textSelection(.enabled)
             errorList
+            if FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)) {
+                Text("Files already in the restore folder may be incomplete.").font(.caption).foregroundStyle(.secondary)
+            }
         default:
             EmptyView()
         }
@@ -501,6 +518,10 @@ struct RestoreSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             case .failed:
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([job.destination])
+                }
+                .disabled(!FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)))
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)
             }

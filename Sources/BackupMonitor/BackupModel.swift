@@ -20,6 +20,8 @@ final class BackupModel {
     private(set) var startingBackup = false
     /// Set by the menu panel to open the window on a section.
     var requestedSection: SidebarItem?
+    /// The restore shown in the Restore sheet. Kept here so it survives leaving the section.
+    var restoreJob: RestoreJob?
 
     // Repository data from restic (slower; refreshed every 10 minutes and after each backup).
     private(set) var snapshots: [Snapshot] = []
@@ -66,7 +68,9 @@ final class BackupModel {
             parsedLines = await Task.detached { RunRecord.parseLines(text) }.value
             statusSignature = signature
         }
-        runs = RunRecord.markInterrupted(parsedLines, backupRunning: isBackingUp).reversed()
+        // Reassign only on change: every view showing runs redraws when it is set.
+        let latest = Array(RunRecord.markInterrupted(parsedLines, backupRunning: isBackingUp).reversed())
+        if latest != runs { runs = latest }
         progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun) : nil
         runStartedAt = isBackingUp ? await Self.resticStartTime() : nil
         diskFree = (try? Paths.home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -132,7 +136,7 @@ final class BackupModel {
 
     var recentFailures: [RunRecord] {
         let dayAgo = Date.now.addingTimeInterval(-86_400)
-        return runs.filter { [.fail, .warn].contains($0.outcome) && $0.date > dayAgo }
+        return runs.filter { [.fail, .warn].contains($0.outcome) && $0.kind != .restore && $0.date > dayAgo }
     }
 
     func backUpNow() async {

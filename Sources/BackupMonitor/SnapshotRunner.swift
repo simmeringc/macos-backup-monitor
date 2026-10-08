@@ -84,7 +84,7 @@ enum SnapshotRunner {
     private static func restoreSample(in snapshot: Snapshot) async -> (directory: String, folder: SnapshotNode, file: SnapshotNode)? {
         var directory = RestoreView.home
         for _ in 0..<6 {
-            guard let nodes = try? await Restic.list(snapshot.id, directory: directory) else { return nil }
+            guard let nodes = try? await Restic.list(snapshot.id, directory: directory).children else { return nil }
             let folders = nodes.filter { $0.isDirectory && !$0.name.hasPrefix(".") }
             if let file = nodes.first(where: { !$0.isDirectory && !$0.name.hasPrefix(".") }), let folder = folders.first {
                 return (directory, folder, file)

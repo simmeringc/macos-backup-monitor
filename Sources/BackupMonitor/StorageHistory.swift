@@ -10,6 +10,7 @@ struct StorageHistory: View {
     @Environment(BackupModel.self) private var model
     @State private var range: Range
     @State private var hovered: Date?
+    @State private var cache = UploadCache()
 
     init(range: Range = .quarter) { _range = State(initialValue: range) }
 
@@ -51,7 +52,7 @@ struct StorageHistory: View {
     /// Both charts span the whole range, so one day of history is one thin bar, not the full width.
     private var xDomain: ClosedRange<Date> {
         let end = Calendar.current.dateInterval(of: unit, for: .now)?.end ?? .now
-        let start = cutoff ?? uploads.map(\.time).min() ?? .now
+        let start = cutoff ?? firstUpload ?? .now
         return bucket(start)...max(end, bucket(start).addingTimeInterval(86_400))
     }
 
@@ -61,7 +62,7 @@ struct StorageHistory: View {
         case .month, .quarter: return .day
         case .year: return .weekOfYear
         case .all:
-            let first = uploads.map(\.time).min() ?? .now
+            let first = firstUpload ?? .now
             let span = Date.now.timeIntervalSince(first) / 86_400
             return span <= 120 ? .day : span <= 730 ? .weekOfYear : .month
         }
@@ -75,21 +76,14 @@ struct StorageHistory: View {
         }
     }
 
-    private struct Upload { let time: Date; let bytes: Int64 }
-
-    /// Every backup's upload, once: status.log records, plus snapshots that predate them.
     private var uploads: [Upload] {
-        var seen = Set<String>()
-        var result: [Upload] = []
-        for run in model.runs where run.kind == .backup && (run.outcome == .ok || run.outcome == .warn) {
-            guard let bytes = run.uploadedBytes else { continue }
-            if let id = run.snapshot { seen.insert(id) }
-            result.append(Upload(time: run.date, bytes: bytes))
-        }
-        for snapshot in model.snapshots where !seen.contains(snapshot.shortID) {
-            if let summary = snapshot.summary { result.append(Upload(time: snapshot.time, bytes: summary.dataAddedPacked)) }
-        }
-        return result
+        cache.update(runs: model.runs, snapshots: model.snapshots)
+        return cache.uploads
+    }
+
+    private var firstUpload: Date? {
+        cache.update(runs: model.runs, snapshots: model.snapshots)
+        return cache.first
     }
 
     private func bucket(_ date: Date) -> Date {
@@ -274,5 +268,34 @@ struct StorageHistory: View {
 
     private func empty(_ text: String) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
+    }
+}
+
+private struct Upload { let time: Date; let bytes: Int64 }
+
+/// Every backup's upload, once: status.log records, plus snapshots that predate them. Rebuilt
+/// only when the log or the snapshot list changes, since hovering redraws the chart many times a
+/// second and two years of history is about 36,000 records.
+@MainActor private final class UploadCache {
+    private var key = ""
+    private(set) var uploads: [Upload] = []
+    private(set) var first: Date?
+
+    func update(runs: [RunRecord], snapshots: [Snapshot]) {
+        let key = "\(runs.count)|\(runs.first?.id ?? "")|\(snapshots.count)|\(snapshots.first?.id ?? "")"
+        guard key != self.key else { return }
+        self.key = key
+        var seen = Set<String>()
+        var result: [Upload] = []
+        for run in runs where run.kind == .backup && (run.outcome == .ok || run.outcome == .warn) {
+            guard let bytes = run.uploadedBytes else { continue }
+            if let id = run.snapshot { seen.insert(id) }
+            result.append(Upload(time: run.date, bytes: bytes))
+        }
+        for snapshot in snapshots where !seen.contains(snapshot.shortID) {
+            if let summary = snapshot.summary { result.append(Upload(time: snapshot.time, bytes: summary.dataAddedPacked)) }
+        }
+        uploads = result
+        first = result.map(\.time).min()
     }
 }

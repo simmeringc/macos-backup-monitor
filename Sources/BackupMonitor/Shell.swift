@@ -17,13 +17,14 @@ enum Shell {
             let stdout = Pipe(), stderr = Pipe()
             process.standardOutput = stdout
             process.standardError = stderr
+            let exited = ExitSignal(process)
             do { try process.run() } catch {
                 return Result(status: -1, output: "", errorOutput: error.localizedDescription)
             }
             async let errorData = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
             let outputData = stdout.fileHandleForReading.readDataToEndOfFile()
             let errors = await errorData
-            process.waitUntilExit()
+            exited.wait()
             return Result(status: process.terminationStatus,
                           output: String(decoding: outputData, as: UTF8.self),
                           errorOutput: String(decoding: errors, as: UTF8.self))
@@ -45,7 +46,7 @@ extension Shell {
                     for try await line in handle.stdout.fileHandleForReading.bytes.lines { onLine(line) }
                 } catch {}
                 let errors = await errorData
-                handle.process.waitUntilExit()
+                handle.exited.wait()
                 return Result(status: handle.process.terminationStatus, output: "",
                               errorOutput: String(decoding: errors, as: UTF8.self))
             }.value
@@ -58,6 +59,7 @@ extension Shell {
     private final class ProcessHandle: @unchecked Sendable {
         let process = Process()
         let stdout = Pipe(), stderr = Pipe()
+        let exited: ExitSignal
         private let lock = NSLock()
         private var cancelled = false
         private(set) var launchError: String?
@@ -67,6 +69,7 @@ extension Shell {
             process.arguments = arguments
             process.standardOutput = stdout
             process.standardError = stderr
+            exited = ExitSignal(process)
         }
 
         func start() -> Bool {
@@ -81,6 +84,20 @@ extension Shell {
             if process.isRunning { process.terminate() }
         }
     }
+}
+
+/// Waits for a process to exit. `Process.waitUntilExit()` waits for an exit notification on the
+/// current thread's run loop; on a Swift concurrency thread that notification can be missed and
+/// the wait never returns even though the process is gone. The termination handler, set before
+/// launch, always runs.
+final class ExitSignal: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    init(_ process: Process) {
+        process.terminationHandler = { [semaphore] _ in semaphore.signal() }
+    }
+
+    func wait() { semaphore.wait() }
 }
 
 /// State of one launchd job, read from `launchctl print`.
