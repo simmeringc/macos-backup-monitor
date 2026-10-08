@@ -50,7 +50,7 @@ Certificate, type Code Signing), so macOS keeps the app's permissions across reb
 Without it the app is signed ad hoc.
 
 ```sh
-swift test                      # status.log parsing, interrupted runs, restore and cap helpers
+swift test                      # status.log parsing, health, coverage, cap math, storage history, alerts check
 ```
 
 ## Screenshots for review
