@@ -1,81 +1,78 @@
 import AppKit
 import SwiftUI
 
-/// One backup script in ~/.local/bin, described in plain words.
+/// One file a job depends on: a script in ~/.local/bin or a launchd plist, described in plain words.
 struct BackupScript: Identifiable, Sendable {
     let name: String
+    /// Relative to home, e.g. ".local/bin/restic-data-backup".
+    let relativePath: String
     let summary: String
-    let runBy: String
-    /// The status.log event this script records, used for "Last activity".
+    /// The status.log event this file's work records, used for "Last activity".
     let activity: @Sendable (RunRecord) -> Bool
-    var id: String { name }
-    var url: URL { Paths.home.appending(path: ".local/bin/\(name)") }
+    var id: String { relativePath }
+    var url: URL { Paths.home.appending(path: relativePath) }
     /// The copy the config mirror keeps in ~/data, which the backup carries to B2.
-    var mirrorURL: URL { ScheduleView.mirrorURL.appending(path: "home/.local/bin/\(name)") }
+    var mirrorURL: URL { ScheduleView.mirrorURL.appending(path: "home/\(relativePath)") }
 
-    static let all: [BackupScript] = [
-        BackupScript(name: "restic-data-backup",
-                     summary: "The hourly job. Mirrors config files, backs up the folders in backup-paths, then once a day removes old snapshots and records the repository size, and once a month runs the 5% check and the restore test. Writes every result to status.log.",
-                     runBy: "launchd, every hour and at login",
-                     activity: { $0.kind == .backup && $0.outcome != .start }),
-        BackupScript(name: "restic-data",
-                     summary: "Runs restic against the B2 repository. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every other script and this app go through it.",
-                     runBy: "the other scripts and Backup Monitor",
-                     activity: { _ in false }),
-        BackupScript(name: "restic-data-configs",
-                     summary: "Copies config files into ~/data so the backup carries them: shell settings, ~/.config, Claude settings, these scripts, LaunchAgents and fonts. Also writes a Brewfile of everything installed with Homebrew.",
-                     runBy: "restic-data-backup, before each backup",
-                     activity: { $0.kind == .configs }),
-        BackupScript(name: "restic-data-restore-test",
-                     summary: "Restores 3 random unchanged files under ~/data from the latest snapshot and compares them byte for byte with the originals. Proves a restore works end to end.",
-                     runBy: "restic-data-backup, monthly after the check",
-                     activity: { $0.kind == .restoreTest }),
-        BackupScript(name: "restic-data-watchdog",
-                     summary: "Alerts when no backup has succeeded for 3 hours. Stays quiet while a backup or check is still running, unless it has run for over 12 hours.",
-                     runBy: "launchd, every hour",
-                     activity: { $0.kind == .watchdog }),
-        BackupScript(name: "restic-data-notify",
-                     summary: "Records an alert in status.log and shows it as a Backup Monitor notification. Falls back to a plain macOS notification if the app is missing.",
-                     runBy: "the other scripts, when something needs attention",
-                     activity: { $0.kind == .alert }),
-        BackupScript(name: "restic-data-status",
-                     summary: "Prints a one-screen status in the terminal: last success, whether a run is going, recent log lines and snapshots.",
-                     runBy: "you, in a terminal",
-                     activity: { _ in false }),
+    private static func script(_ name: String, _ summary: String,
+                               activity: @escaping @Sendable (RunRecord) -> Bool = { _ in false }) -> BackupScript {
+        BackupScript(name: name, relativePath: ".local/bin/\(name)", summary: summary, activity: activity)
+    }
+
+    private static func plist(_ label: String, _ summary: String) -> BackupScript {
+        BackupScript(name: "\(label).plist", relativePath: "Library/LaunchAgents/\(label).plist", summary: summary, activity: { _ in false })
+    }
+
+    static let wrapper = script("restic-data",
+        "Runs restic against the B2 repository. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
+    static let notify = script("restic-data-notify",
+        "Records an alert in status.log and shows it as a Backup Monitor notification, or a plain macOS notification if the app is missing.",
+        activity: { $0.kind == .alert })
+
+    /// The hourly job, in the order it runs things.
+    static let backupJob: [BackupScript] = [
+        plist(Paths.backupJob, "Tells launchd to run restic-data-backup every hour and at login."),
+        script("restic-data-backup",
+               "Runs each hour: mirrors config files, backs up the folders in backup-paths, then once a day removes old snapshots and records the repository size, and once a month runs the 5% check and the restore test. Writes every result to status.log.",
+               activity: { $0.kind == .backup && $0.outcome != .start }),
+        script("restic-data-configs",
+               "Before each backup: copies config files into ~/data so the backup carries them (shell settings, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
+               activity: { $0.kind == .configs }),
+        script("restic-data-restore-test",
+               "Monthly, after the check: restores 3 random unchanged files under ~/data and compares them byte for byte with the originals.",
+               activity: { $0.kind == .restoreTest }),
+        wrapper,
+        notify,
     ]
+
+    static let watchdogJob: [BackupScript] = [
+        plist(Paths.watchdogJob, "Tells launchd to run restic-data-watchdog every hour."),
+        script("restic-data-watchdog",
+               "Alerts when no backup has succeeded for 3 hours. Stays quiet while a backup or check is still running, unless it has run for over 12 hours.",
+               activity: { $0.kind == .watchdog }),
+        notify,
+    ]
+
+    static let byHand: [BackupScript] = [
+        script("restic-data-status",
+               "Prints a one-screen status in a terminal: last success, whether a run is going, recent log lines and snapshots."),
+    ]
+
+    static var all: [BackupScript] {
+        var seen = Set<String>()
+        return (backupJob + watchdogJob + byHand).filter { seen.insert($0.id).inserted }
+    }
 }
 
-/// Schedule's Scripts section: every script, what it does, what runs it, when it last did
-/// something, whether the backed-up copy is current, and its source.
-struct ScriptsSection: View {
-    @Environment(BackupModel.self) private var model
-    @State private var files: [String: ScriptFile] = [:]
+/// What the app knows about each file on disk, read off the main thread.
+struct ScriptFile: Sendable {
+    let modified: Date?
+    let lines: Int
+    let source: String
+    let executable: Bool
+    let mirrored: Bool
 
-    struct ScriptFile {
-        let modified: Date?
-        let lines: Int
-        let source: String
-        let executable: Bool
-        let mirrored: Bool
-    }
-
-    var body: some View {
-        Section {
-            ForEach(BackupScript.all) { script in
-                ScriptRow(script: script, file: files[script.name],
-                          lastActivity: model.runs.first(where: script.activity))
-            }
-        } header: {
-            Text("Scripts")
-        } footer: {
-            Text("In ~/.local/bin. \"Backed up\" means the config mirror in ~/data holds the same file, so it is in B2 after the next backup.")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .task(id: model.refreshedAt) { files = await Self.read() }
-    }
-
-    private static func read() async -> [String: ScriptFile] {
+    static func readAll() async -> [String: ScriptFile] {
         await Task.detached {
             var result: [String: ScriptFile] = [:]
             for script in BackupScript.all {
@@ -83,82 +80,116 @@ struct ScriptsSection: View {
                 guard let data = FileManager.default.contents(atPath: path) else { continue }
                 let source = String(decoding: data, as: UTF8.self)
                 let modified = (try? script.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                let mirrored = FileManager.default.contents(atPath: script.mirrorURL.path(percentEncoded: false)) == data
-                result[script.name] = ScriptFile(modified: modified, lines: source.split(separator: "\n", omittingEmptySubsequences: false).count,
-                                                 source: source, executable: FileManager.default.isExecutableFile(atPath: path),
-                                                 mirrored: mirrored)
+                result[script.id] = ScriptFile(
+                    modified: modified,
+                    lines: source.split(separator: "\n", omittingEmptySubsequences: false).count,
+                    source: source,
+                    executable: script.relativePath.hasSuffix(".plist") || FileManager.default.isExecutableFile(atPath: path),
+                    mirrored: FileManager.default.contents(atPath: script.mirrorURL.path(percentEncoded: false)) == data)
             }
             return result
         }.value
     }
 }
 
+/// The files behind one job, shown when its row is expanded.
+struct JobFiles: View {
+    @Environment(BackupModel.self) private var model
+    let scripts: [BackupScript]
+    let files: [String: ScriptFile]
+
+    var body: some View {
+        ForEach(scripts) { script in
+            ScriptRow(script: script, file: files[script.id], lastActivity: model.runs.first(where: script.activity))
+        }
+    }
+}
+
+/// A job's summary line; a short count of its files sits beside the status.
+struct FilesBadge: View {
+    let scripts: [BackupScript]
+    let files: [String: ScriptFile]
+
+    /// Missing or not executable: the job will fail.
+    private var broken: Int { scripts.filter { files[$0.id].map { !$0.executable } ?? true }.count }
+    /// Edited since the config mirror last ran: fine, backed up with the next run.
+    private var pending: Int { scripts.filter { files[$0.id].map { $0.executable && !$0.mirrored } ?? false }.count }
+    private var count: String { "\(scripts.count) file\(scripts.count == 1 ? "" : "s")" }
+
+    var body: some View {
+        if broken > 0 {
+            Text("\(count) · \(broken) missing or not executable").foregroundStyle(.orange)
+        } else if pending > 0 {
+            Text("\(count) · \(pending) changed since the last backup").foregroundStyle(.secondary)
+        } else {
+            Text("\(count), all backed up").foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct ScriptRow: View {
     let script: BackupScript
-    let file: ScriptsSection.ScriptFile?
+    let file: ScriptFile?
     let lastActivity: RunRecord?
     @State private var showSource = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(script.name).font(.body.monospaced().weight(.medium))
+                Image(systemName: script.relativePath.hasSuffix(".plist") ? "clock" : "terminal")
+                    .foregroundStyle(.secondary).frame(width: 16)
+                Text(script.name).font(.callout.monospaced().weight(.medium))
                 Spacer()
                 status
             }
-            Text(script.summary).font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
-                GridRow {
-                    Text("Run by").foregroundStyle(.tertiary)
-                    Text(script.runBy)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(script.summary).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(details).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                HStack(spacing: 14) {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
+                    Button(showSource ? "Hide Source" : "View Source") { showSource.toggle() }
+                        .disabled(file == nil)
                 }
-                if let lastActivity {
-                    GridRow {
-                        Text("Last activity").foregroundStyle(.tertiary)
-                        Text("\(Format.relative(lastActivity.date)) · \(lastActivity.summary)").lineLimit(1)
+                .buttonStyle(.link)
+                .font(.caption)
+                if showSource, let file {
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(file.source)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
                     }
-                }
-                if let file {
-                    GridRow {
-                        Text("Changed").foregroundStyle(.tertiary)
-                        Text("\(Format.relative(file.modified)) · \(file.lines) lines")
-                    }
+                    .frame(height: 300)
+                    .background(.background.secondary, in: .rect(cornerRadius: 6))
                 }
             }
-            .font(.caption)
-            HStack(spacing: 14) {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
-                Button(showSource ? "Hide Source" : "View Source") { showSource.toggle() }
-                    .disabled(file == nil)
-            }
-            .buttonStyle(.link)
-            .font(.caption)
-            if showSource, let file {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(file.source)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                }
-                .frame(height: 320)
-                .background(.background.secondary, in: .rect(cornerRadius: 6))
-            }
+            .padding(.leading, 24)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
+    }
+
+    private var details: String {
+        var parts: [String] = []
+        if let lastActivity { parts.append("Last activity \(Format.relative(lastActivity.date).lowercased()): \(lastActivity.summary)") }
+        if let file { parts.append("changed \(Format.relative(file.modified).lowercased()), \(file.lines) lines") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var status: some View {
-        if file == nil {
-            Label("Missing", systemImage: "xmark.circle.fill").foregroundStyle(.red).font(.caption)
-        } else if file?.executable == false {
-            Label("Not executable", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
-        } else if file?.mirrored == false {
-            Label("Backup copy out of date", systemImage: "clock.badge.exclamationmark").foregroundStyle(.orange).font(.caption)
-                .help("The config mirror refreshes before each hourly backup.")
-        } else {
-            Label("Backed up", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+        Group {
+            if file == nil {
+                Label("Missing", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+            } else if file?.executable == false {
+                Label("Not executable", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else if file?.mirrored == false {
+                Label("Changed since the last backup", systemImage: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                    .help("The config mirror copies it into ~/data before the next hourly backup.")
+            } else {
+                Label("Backed up", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            }
         }
+        .font(.caption)
     }
 }

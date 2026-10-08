@@ -8,6 +8,16 @@ struct ScheduleView: View {
     @State private var mirror: MirrorInfo?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var files: [String: ScriptFile] = [:]
+    @State private var expanded: Set<String>
+
+    /// `expanded` opens job rows at start; the screenshot renderer uses it.
+    init(expanded: Set<String> = []) { _expanded = State(initialValue: expanded) }
+
+    private func isOpen(_ id: String) -> Binding<Bool> {
+        Binding(get: { expanded.contains(id) },
+                set: { open in if open { expanded.insert(id) } else { expanded.remove(id) } })
+    }
 
     struct MirrorInfo { let files: Int; let updated: Date?; let brewEntries: Int }
 
@@ -23,11 +33,36 @@ struct ScheduleView: View {
                     }))
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
             }
-            Section("Scheduled jobs") {
-                JobRow(title: "Hourly backup", detail: "Mirrors configs, backs up, daily cleanup, monthly check and restore test",
-                       label: Paths.backupJob, state: model.backupJob)
-                JobRow(title: "Watchdog", detail: "Alerts when no backup has succeeded for 3 hours",
-                       label: Paths.watchdogJob, state: model.watchdogJob)
+            Section {
+                DisclosureGroup(isExpanded: isOpen("backup")) {
+                    JobFiles(scripts: BackupScript.backupJob, files: files)
+                } label: {
+                    JobRow(title: "Hourly backup", detail: "Mirrors configs, backs up, daily cleanup, monthly check and restore test",
+                           label: Paths.backupJob, state: model.backupJob, scripts: BackupScript.backupJob, files: files)
+                }
+                DisclosureGroup(isExpanded: isOpen("watchdog")) {
+                    JobFiles(scripts: BackupScript.watchdogJob, files: files)
+                } label: {
+                    JobRow(title: "Watchdog", detail: "Alerts when no backup has succeeded for 3 hours",
+                           label: Paths.watchdogJob, state: model.watchdogJob, scripts: BackupScript.watchdogJob, files: files)
+                }
+                DisclosureGroup(isExpanded: isOpen("hand")) {
+                    JobFiles(scripts: BackupScript.byHand, files: files)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Run by hand")
+                        Text("Terminal tools no job runs").font(.caption).foregroundStyle(.secondary)
+                        FilesBadge(scripts: BackupScript.byHand, files: files).font(.caption)
+                    }
+                }
+            } header: {
+                Text("Jobs and scripts")
+            } footer: {
+                Text("Open a job to see its launchd plist and the scripts it runs, in ~/.local/bin. \"Backed up\" means the config mirror in ~/data holds the same file, so it is in B2.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section("Retention") {
                 LabeledContent("Every hour", value: "kept 7 days")
@@ -36,7 +71,6 @@ struct ScheduleView: View {
                 LabeledContent("Data check", value: "monthly, 5% re-downloaded")
                 LabeledContent("Restore test", value: "monthly, 3 random files compared")
             }
-            ScriptsSection()
             Section("Config mirror") {
                 LabeledContent("Location") {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Self.mirrorURL]) }
@@ -54,6 +88,7 @@ struct ScheduleView: View {
         .task {
             mirror = await Self.readMirror()
         }
+        .task(id: model.refreshedAt) { files = await ScriptFile.readAll() }
         .navigationTitle("Schedule")
     }
 
@@ -81,12 +116,15 @@ private struct JobRow: View {
     let detail: String
     let label: String
     let state: JobState
+    let scripts: [BackupScript]
+    let files: [String: ScriptFile]
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                FilesBadge(scripts: scripts, files: files).font(.caption)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {

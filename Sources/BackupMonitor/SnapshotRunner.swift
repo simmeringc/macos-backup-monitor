@@ -44,6 +44,9 @@ enum SnapshotRunner {
                 await capture(MainWindow(initialSection: section).environment(model), size: CGSize(width: 980, height: height),
                               titled: true, appearance: appearance, to: directory.appending(path: "\(section.slug)-full-\(name).png"))
             }
+            await capture(NavigationStack { ScheduleView(expanded: ["backup", "watchdog"]) }.environment(model),
+                          size: CGSize(width: 900, height: 2400), titled: true, appearance: appearance,
+                          to: directory.appending(path: "schedule-expanded-\(name).png"))
             let coverage = NavigationStack {
                 CoverageView(initialExpanded: ["home", "home/data", "home/data/projects", "home/Library"])
             }.environment(model)
