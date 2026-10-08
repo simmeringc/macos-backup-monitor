@@ -13,6 +13,10 @@ import Testing
             base = URL(filePath: "/tmp/bmt-\(UUID().uuidString.prefix(8))")
             home = base.appending(path: "h")
             mirror = base.appending(path: "m")
+            do { try populate() } catch { remove(); throw error }
+        }
+
+        private func populate() throws {
             for folder in ["data", "Documents", "Library/Fonts", "Library/Caches", ".config/fish", ".config/btop/themes",
                            ".claude/sessions", ".claude/projects/p1/memory", ".claude/projects/p2", ".hermit", ".empty/inner", ".notes"] {
                 try FileManager.default.createDirectory(at: home.appending(path: folder), withIntermediateDirectories: true)
@@ -30,6 +34,7 @@ import Testing
             for file in [".zshrc", ".config/fish/config.fish", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/projects/p1/memory/m.md"] {
                 try Data("x".utf8).write(to: mirror.appending(path: file))
             }
+            try Data("x".utf8).write(to: base.appending(path: "Brewfile"))
         }
 
         func remove() { try? FileManager.default.removeItem(at: base) }
@@ -92,7 +97,7 @@ import Testing
         #expect(config.coverage == .mirrored && config.detail == nil)
         let claude = try child(hidden, ".claude")
         #expect(claude.coverage == .partial)
-        #expect(claude.detail == "Copied: projects, CLAUDE.md, settings.json; 1 other item not backed up")
+        #expect(claude.detail == "Copied: projects, CLAUDE.md, settings.json; 1 other item not backed up; 1 folder only in part")
         let hermit = try child(hidden, ".hermit")
         #expect(hermit.coverage == .notBackedUp && hermit.detail == nil && hermit.mirrorURL == nil)
         #expect(try child(hidden, ".empty").detail == "Empty: nothing to copy")
@@ -116,6 +121,48 @@ import Testing
         #expect(perProject.map(\.coverage) == [.partial, .notBackedUp])   // p1 keeps only memory; p2 nothing
         let memory = try #require(BackupTreeNode.loadChildren(of: perProject[0]).first { $0.name == "memory" })
         #expect(memory.coverage == .mirrored)
+    }
+
+    @Test func foldersCompareAtEveryDepth() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        // Every project now has memory, so every project folder is in the mirror, but no
+        // transcript is: projects and .claude are still only partly copied.
+        let memory = ".claude/projects/p2/memory"
+        try FileManager.default.createDirectory(at: fixture.home.appending(path: memory), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.mirror.appending(path: memory), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.home.appending(path: memory + "/m.md"))
+        try Data("x".utf8).write(to: fixture.mirror.appending(path: memory + "/m.md"))
+        let claude = try child(try child(fixture.tree(), "Hidden files and folders"), ".claude")
+        #expect(claude.coverage == .partial)
+        let projects = try #require(BackupTreeNode.loadChildren(of: claude).first { $0.name == "projects" })
+        #expect(projects.coverage == .partial)
+        #expect(projects.detail == "Copied: p1, p2; 2 folders only in part")
+        #expect(BackupTreeNode.fullyCopied(fixture.home.appending(path: ".config"), into: fixture.mirror.appending(path: ".config")))
+        #expect(!BackupTreeNode.fullyCopied(fixture.home.appending(path: ".claude/projects"),
+                                            into: fixture.mirror.appending(path: ".claude/projects")))
+    }
+
+    @Test func linksAreJudgedAsLinks() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let fm = FileManager.default
+        // A dangling link the mirror copied, and a link to a folder it did not.
+        try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
+        try fm.createSymbolicLink(atPath: fixture.mirror.appending(path: ".gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
+        try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".hermit-link").path(percentEncoded: false),
+                                  withDestinationPath: fixture.home.appending(path: ".hermit").path(percentEncoded: false))
+        let hidden = try child(fixture.tree(), "Hidden files and folders")
+        let gone = try child(hidden, ".gone"), link = try child(hidden, ".hermit-link")
+        #expect(gone.coverage == .mirrored && gone.isFile)
+        #expect(link.coverage == .notBackedUp && link.isFile && !link.isExpandable)
+    }
+
+    @Test func missingBrewfileIsNotClaimed() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.base.appending(path: "Brewfile"))
+        #expect(try child(try child(fixture.tree(), "Hidden files and folders"), "Brewfile").coverage == .notBackedUp)
     }
 
     @Test func foldersOutsideTheMirrorStayNotBackedUp() throws {

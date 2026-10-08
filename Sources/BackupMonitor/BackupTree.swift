@@ -78,42 +78,68 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         let copied = nodes.filter { $0.coverage == .mirrored }.count + partly
         let skipped = nodes.filter { $0.coverage == .notBackedUp }.count
         let direct = nodes.count - copied - skipped   // in the backup's own folder list
+        let brewfile = itemType(mirror.deletingLastPathComponent().appending(path: "Brewfile")) != nil
         nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
-                                    detail: "Every Homebrew app and tool, regenerated each hour", coverage: .mirrored, isFile: true))
+                                    detail: brewfile ? "Every Homebrew app and tool, regenerated each hour"
+                                                     : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
+                                    coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        let gaps = skipped + partly
         var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
                                    detail: "\(copied) copied into ~/data each hour" + (partly > 0 ? " (\(partly) in part)" : "")
                                        + (direct > 0 ? ", \(direct) backed up directly" : "") + ", \(skipped) not backed up",
-                                   coverage: copied + direct == 0 ? .notBackedUp : skipped == 0 && partly == 0 ? .mirrored : .partial,
+                                   coverage: copied + direct == 0 ? .notBackedUp : gaps > 0 ? .partial : copied > 0 ? .mirrored : .backedUp,
                                    fixedChildren: nodes)
         group.tagsEveryChild = true
         return group
     }
 
     /// A hidden item marked by how much of it the config mirror holds: all of it, part of it (a
-    /// folder only some of whose items were copied), or none. Folders compare one level at a time.
+    /// folder some of whose contents, at any depth, were not copied), or none.
     private static func mirrorNode(_ entry: Entry, id: String, url: URL, mirror: URL) -> BackupTreeNode {
         let copy = mirror.appending(path: entry.name)
-        var copyIsDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: copy.path(percentEncoded: false), isDirectory: &copyIsDirectory) else {
+        guard let copyType = itemType(copy) else {
             let empty = entry.isDirectory && !hasFiles(url)
             return BackupTreeNode(id: id, name: entry.name, detail: empty ? "Empty: nothing to copy" : nil,
                                   coverage: .notBackedUp, url: url, isFile: !entry.isDirectory)
         }
-        guard entry.isDirectory, copyIsDirectory.boolValue else {
+        guard entry.isDirectory, copyType == S_IFDIR else {
             return BackupTreeNode(id: id, name: entry.name, coverage: .mirrored, url: url, isFile: !entry.isDirectory)
         }
         let copied = entries(in: copy, includeHidden: true)
-        let copiedNames = Set(copied.map(\.name))
-        // The mirror leaves out folders with no files in them, so those are not missing.
-        let missing = entries(in: url, includeHidden: true).filter {
-            !copiedNames.contains($0.name) && (!$0.isDirectory || hasFiles(url.appending(path: $0.name)))
+        let copiedFolders = Dictionary(copied.map { ($0.name, $0.isDirectory) }, uniquingKeysWith: { first, _ in first })
+        var missing = 0, inPart = 0
+        for item in entries(in: url, includeHidden: true) {
+            let source = url.appending(path: item.name)
+            guard let copiedIsDirectory = copiedFolders[item.name] else {
+                // The mirror leaves out folders with no files in them, so those are not missing.
+                if !item.isDirectory || hasFiles(source) { missing += 1 }
+                continue
+            }
+            if item.isDirectory, copiedIsDirectory, !fullyCopied(source, into: copy.appending(path: item.name)) { inPart += 1 }
         }
-        var node = BackupTreeNode(id: id, name: entry.name, coverage: missing.isEmpty ? .mirrored : .partial, url: url)
-        if !missing.isEmpty {
-            node.detail = "Copied: \(list(copied.map(\.name))); \(missing.count) other item\(missing.count == 1 ? "" : "s") not backed up"
+        var node = BackupTreeNode(id: id, name: entry.name, coverage: missing + inPart == 0 ? .mirrored : .partial, url: url)
+        if missing + inPart > 0 {
+            node.detail = "Copied: \(list(copied.map(\.name)))"
+                + (missing > 0 ? "; \(missing) other item\(missing == 1 ? "" : "s") not backed up" : "")
+                + (inPart > 0 ? "; \(inPart) folder\(inPart == 1 ? "" : "s") only in part" : "")
         }
         node.mirrorURL = copy
         return node
+    }
+
+    /// Whether the mirror holds everything in a folder, at any depth. Stops at the first gap.
+    static func fullyCopied(_ url: URL, into copy: URL) -> Bool {
+        let copied = Dictionary(entries(in: copy, includeHidden: true).map { ($0.name, $0.isDirectory) },
+                                uniquingKeysWith: { first, _ in first })
+        for item in entries(in: url, includeHidden: true) {
+            let source = url.appending(path: item.name)
+            guard let copiedIsDirectory = copied[item.name] else {
+                if !item.isDirectory || hasFiles(source) { return false }
+                continue
+            }
+            if item.isDirectory, copiedIsDirectory, !fullyCopied(source, into: copy.appending(path: item.name)) { return false }
+        }
+        return true
     }
 
     /// "a, b, c, d and 3 more"
@@ -178,18 +204,15 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     private static func ignored(_ name: String) -> Bool { name == ".DS_Store" || name == ".localized" }
 
     /// Folders first, then files, each sorted the way Finder sorts names. Sockets (live
-    /// connections, not files) are left out.
+    /// connections, not files) are left out. A symbolic link counts as a file: restic and the
+    /// config mirror both keep the link, not what it points to.
     private static func entries(in url: URL, includeHidden: Bool) -> [Entry] {
-        let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
         return names
             .filter { !ignored($0) && (includeHidden || !$0.hasPrefix(".")) }
             .compactMap { name -> Entry? in
-                let path = url.appending(path: name).path(percentEncoded: false)
-                var isDirectory: ObjCBool = false
-                fm.fileExists(atPath: path, isDirectory: &isDirectory)
-                if !isDirectory.boolValue, isSocket(path) { return nil }
-                return Entry(name: name, isDirectory: isDirectory.boolValue)
+                guard let type = itemType(url.appending(path: name)), type != S_IFSOCK else { return nil }
+                return Entry(name: name, isDirectory: type == S_IFDIR)
             }
             .sorted { lhs, rhs in
                 if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
@@ -197,9 +220,11 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             }
     }
 
-    private static func isSocket(_ path: String) -> Bool {
+    /// The item's type (S_IFDIR, S_IFREG, S_IFLNK, S_IFSOCK…) without following links, or nil
+    /// when nothing is there.
+    private static func itemType(_ url: URL) -> mode_t? {
         var info = stat()
-        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
+        return lstat(url.path(percentEncoded: false), &info) == 0 ? info.st_mode & S_IFMT : nil
     }
 
     private mutating func markChanges(parent: Coverage) {
