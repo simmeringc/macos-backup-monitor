@@ -58,7 +58,7 @@ struct ScheduleView: View {
             } header: {
                 Text("Jobs and scripts")
             } footer: {
-                Text("Open a job to see its launchd plist and the scripts it runs, in ~/.local/bin. \"Backed up\" means the config mirror in ~/data holds the same file, so it is in B2.")
+                Text("Open a job to see its launchd plist, the scripts it runs (in ~/.local/bin) and the settings it reads. \"Backed up\" means the config mirror in ~/data holds the same file, so it is in B2.")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

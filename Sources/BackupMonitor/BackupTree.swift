@@ -7,7 +7,7 @@ import SwiftUI
 /// paths say what *is*. A folder in the list but not yet in a snapshot is "waiting".
 /// Every real folder can be expanded; its contents are read from disk when it is opened.
 struct BackupTreeNode: Identifiable, Hashable, Sendable {
-    enum Coverage: Sendable { case backedUp, waiting, partial, mirrored, notBackedUp, home }
+    enum Coverage: Sendable { case backedUp, waiting, partial, mirrored, notBackedUp, excluded, home }
 
     let id: String
     let name: String
@@ -71,15 +71,24 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     // MARK: Lazy children
 
     /// The contents of a real folder, inheriting the folder's coverage. Inside ~/Library only the
-    /// mirrored folders are covered; everything else there is not backed up.
+    /// mirrored folders are covered; everything else there is not backed up. Inside backed-up
+    /// folders, rebuildable folders the backup skips are marked as such.
     static func loadChildren(of node: BackupTreeNode) -> [BackupTreeNode] {
         guard let url = node.url else { return [] }
         let insideLibrary = node.id == "home/Library"
+        let rules = ExcludeRules.load()
         return entries(in: url, includeHidden: true).map { entry in
             var coverage = node.coverage
+            var detail: String?
+            let childURL = url.appending(path: entry.name)
             if insideLibrary { coverage = ["Fonts", "LaunchAgents"].contains(entry.name) ? .mirrored : .notBackedUp }
-            var child = BackupTreeNode(id: "\(node.id)/\(entry.name)", name: entry.name, coverage: coverage,
-                                       url: url.appending(path: entry.name), isFile: !entry.isDirectory)
+            if entry.isDirectory, coverage == .backedUp || coverage == .waiting,
+               let reason = rules.reason(for: childURL) {
+                coverage = .excluded
+                detail = reason
+            }
+            var child = BackupTreeNode(id: "\(node.id)/\(entry.name)", name: entry.name, detail: detail, coverage: coverage,
+                                       url: childURL, isFile: !entry.isDirectory)
             // Inside a partly backed-up folder, only the covered items need a tag; gray icons say the rest.
             child.changesFromParent = node.coverage == .partial ? coverage != .notBackedUp : coverage != node.coverage
             return child
@@ -122,7 +131,7 @@ extension BackupTreeNode.Coverage {
         case .waiting: .orange
         case .partial: .purple
         case .mirrored: .blue
-        case .notBackedUp: .secondary
+        case .notBackedUp, .excluded: .secondary
         case .home: .primary
         }
     }
@@ -131,6 +140,7 @@ extension BackupTreeNode.Coverage {
         switch self {
         case .home: "house.fill"
         case .notBackedUp: "folder"
+        case .excluded: "folder.badge.minus"
         default: "folder.fill"
         }
     }
@@ -142,6 +152,7 @@ extension BackupTreeNode.Coverage {
         case .partial: "Partly backed up"
         case .mirrored: "Via config mirror"
         case .notBackedUp: "Not backed up"
+        case .excluded: "Skipped: rebuildable"
         case .backedUp, .waiting, .home: nil
         }
     }
@@ -321,7 +332,7 @@ private struct CoverageRow: View {
                 .foregroundStyle(node.coverage.tint)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(node.name).foregroundStyle(node.coverage == .notBackedUp ? .secondary : .primary)
+                Text(node.name).foregroundStyle(node.coverage == .notBackedUp || node.coverage == .excluded ? .secondary : .primary)
                 if let detail = node.detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
@@ -336,5 +347,36 @@ private struct CoverageRow: View {
         .onTapGesture { if node.isExpandable { toggle() } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(node.isExpandable ? .isButton : [])
+    }
+}
+
+/// The backup's skip rules, as restic-data-backup applies them: folders a build tool marked with
+/// CACHEDIR.TAG (--exclude-caches), and `$HOME/<folder>/**/<name>` lines in the excludes file.
+struct ExcludeRules: Sendable {
+    let named: [(root: String, name: String)]
+
+    static func load() -> ExcludeRules {
+        let home = (Paths.home.path(percentEncoded: false) as NSString).standardizingPath
+        let lines = ((try? String(contentsOf: Paths.excludesFile, encoding: .utf8)) ?? "").split(separator: "\n")
+        let named = lines.compactMap { raw -> (String, String)? in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#"), let split = line.range(of: "/**/") else { return nil }
+            let root = String(line[..<split.lowerBound]).replacingOccurrences(of: "$HOME", with: home)
+            return (root, String(line[split.upperBound...]))
+        }
+        return ExcludeRules(named: named)
+    }
+
+    /// Why the backup skips this folder, or nil if it does not.
+    func reason(for url: URL) -> String? {
+        let path = (url.path(percentEncoded: false) as NSString).standardizingPath
+        if FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("CACHEDIR.TAG")) {
+            return "Marked by its build tool (CACHEDIR.TAG); rebuilt from the project's files"
+        }
+        let name = (path as NSString).lastPathComponent
+        if named.contains(where: { $0.name == name && path.hasPrefix($0.root + "/") }) {
+            return "Tool output, rebuilt from the project's files (excludes file)"
+        }
+        return nil
     }
 }

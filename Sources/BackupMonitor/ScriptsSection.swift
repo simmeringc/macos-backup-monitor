@@ -22,6 +22,11 @@ struct BackupScript: Identifiable, Sendable {
         BackupScript(name: name, relativePath: ".local/bin/\(name)", summary: summary, cadence: cadence, activity: activity)
     }
 
+    private static func setting(_ name: String, _ summary: String) -> BackupScript {
+        BackupScript(name: name, relativePath: ".config/restic-data/\(name)", summary: summary,
+                     cadence: "Read every hour", activity: { _ in false })
+    }
+
     private static func plist(_ label: String, _ cadence: String, _ summary: String) -> BackupScript {
         BackupScript(name: "\(label).plist", relativePath: "Library/LaunchAgents/\(label).plist", summary: summary,
                      cadence: cadence, activity: { _ in false })
@@ -37,8 +42,10 @@ struct BackupScript: Identifiable, Sendable {
     static let backupJob: [BackupScript] = [
         plist(Paths.backupJob, "Every hour", "Tells launchd to run restic-data-backup every hour and at login."),
         script("restic-data-backup", "Every hour",
-               "Mirrors config files and backs up the folders in backup-paths. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
+               "Mirrors config files and backs up the folders in backup-paths, skipping rebuildable folders. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
+        setting("backup-paths", "The folders the backup includes, one per line. Coverage reads it too."),
+        setting("excludes", "Rebuildable folders the backup skips, such as node_modules and .venv. Folders marked with CACHEDIR.TAG by their build tool are skipped as well. Coverage shows both."),
         script("restic-data-configs", "Every hour",
                "Before each backup: copies config files into ~/data so the backup carries them (shell settings and history, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
                activity: { $0.kind == .configs }),
@@ -88,7 +95,7 @@ struct ScriptFile: Sendable {
                     modified: modified,
                     lines: source.split(separator: "\n", omittingEmptySubsequences: false).count,
                     source: source,
-                    executable: script.relativePath.hasSuffix(".plist") || FileManager.default.isExecutableFile(atPath: path),
+                    executable: !script.relativePath.hasPrefix(".local/bin/") || FileManager.default.isExecutableFile(atPath: path),
                     mirrored: FileManager.default.contents(atPath: script.mirrorURL.path(percentEncoded: false)) == data)
             }
             return result
@@ -140,7 +147,8 @@ private struct ScriptRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Image(systemName: script.relativePath.hasSuffix(".plist") ? "clock" : "terminal")
+                Image(systemName: script.relativePath.hasSuffix(".plist") ? "clock"
+                      : script.relativePath.hasPrefix(".config/") ? "doc.text" : "terminal")
                     .foregroundStyle(.secondary).frame(width: 16)
                 Text(script.name).font(.callout.monospaced().weight(.medium))
                 Text(script.cadence)
