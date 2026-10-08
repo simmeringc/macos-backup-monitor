@@ -37,7 +37,7 @@ struct ScheduleView: View {
                 DisclosureGroup(isExpanded: isOpen("backup")) {
                     JobFiles(scripts: BackupScript.backupJob, files: files)
                 } label: {
-                    JobRow(title: "Hourly backup", detail: "Mirrors configs, backs up, daily cleanup, monthly check and restore test",
+                    JobRow(title: "Hourly backup", detail: "launchd starts it every hour; it runs the daily cleanup and the monthly check and restore test when they are due",
                            label: Paths.backupJob, state: model.backupJob, scripts: BackupScript.backupJob, files: files)
                 }
                 DisclosureGroup(isExpanded: isOpen("watchdog")) {

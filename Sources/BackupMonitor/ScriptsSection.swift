@@ -7,6 +7,9 @@ struct BackupScript: Identifiable, Sendable {
     /// Relative to home, e.g. ".local/bin/restic-data-backup".
     let relativePath: String
     let summary: String
+    /// When it runs inside its job: launchd starts the job hourly; the backup script itself runs
+    /// the daily and monthly tasks on the first run that finds them due.
+    let cadence: String
     /// The status.log event this file's work records, used for "Last activity".
     let activity: @Sendable (RunRecord) -> Bool
     var id: String { relativePath }
@@ -14,47 +17,48 @@ struct BackupScript: Identifiable, Sendable {
     /// The copy the config mirror keeps in ~/data, which the backup carries to B2.
     var mirrorURL: URL { ScheduleView.mirrorURL.appending(path: "home/\(relativePath)") }
 
-    private static func script(_ name: String, _ summary: String,
+    private static func script(_ name: String, _ cadence: String, _ summary: String,
                                activity: @escaping @Sendable (RunRecord) -> Bool = { _ in false }) -> BackupScript {
-        BackupScript(name: name, relativePath: ".local/bin/\(name)", summary: summary, activity: activity)
+        BackupScript(name: name, relativePath: ".local/bin/\(name)", summary: summary, cadence: cadence, activity: activity)
     }
 
-    private static func plist(_ label: String, _ summary: String) -> BackupScript {
-        BackupScript(name: "\(label).plist", relativePath: "Library/LaunchAgents/\(label).plist", summary: summary, activity: { _ in false })
+    private static func plist(_ label: String, _ cadence: String, _ summary: String) -> BackupScript {
+        BackupScript(name: "\(label).plist", relativePath: "Library/LaunchAgents/\(label).plist", summary: summary,
+                     cadence: cadence, activity: { _ in false })
     }
 
-    static let wrapper = script("restic-data",
+    static let wrapper = script("restic-data", "Every restic call",
         "Runs restic against the B2 repository. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
-    static let notify = script("restic-data-notify",
+    static let notify = script("restic-data-notify", "When something fails",
         "Records an alert in status.log and shows it as a Backup Monitor notification, or a plain macOS notification if the app is missing.",
         activity: { $0.kind == .alert })
 
     /// The hourly job, in the order it runs things.
     static let backupJob: [BackupScript] = [
-        plist(Paths.backupJob, "Tells launchd to run restic-data-backup every hour and at login."),
-        script("restic-data-backup",
-               "Runs each hour: mirrors config files, backs up the folders in backup-paths, then once a day removes old snapshots and records the repository size, and once a month runs the 5% check and the restore test. Writes every result to status.log.",
+        plist(Paths.backupJob, "Every hour", "Tells launchd to run restic-data-backup every hour and at login."),
+        script("restic-data-backup", "Every hour",
+               "Mirrors config files and backs up the folders in backup-paths. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
-        script("restic-data-configs",
+        script("restic-data-configs", "Every hour",
                "Before each backup: copies config files into ~/data so the backup carries them (shell settings, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
                activity: { $0.kind == .configs }),
-        script("restic-data-restore-test",
-               "Monthly, after the check: restores 3 random unchanged files under ~/data and compares them byte for byte with the originals.",
+        script("restic-data-restore-test", "Monthly",
+               "On the first run of the month, after the 5% check: restores 3 random unchanged files under ~/data and compares them byte for byte with the originals.",
                activity: { $0.kind == .restoreTest }),
         wrapper,
         notify,
     ]
 
     static let watchdogJob: [BackupScript] = [
-        plist(Paths.watchdogJob, "Tells launchd to run restic-data-watchdog every hour."),
-        script("restic-data-watchdog",
+        plist(Paths.watchdogJob, "Every hour", "Tells launchd to run restic-data-watchdog every hour."),
+        script("restic-data-watchdog", "Every hour",
                "Alerts when no backup has succeeded for 3 hours. Stays quiet while a backup or check is still running, unless it has run for over 12 hours.",
                activity: { $0.kind == .watchdog }),
         notify,
     ]
 
     static let byHand: [BackupScript] = [
-        script("restic-data-status",
+        script("restic-data-status", "By hand",
                "Prints a one-screen status in a terminal: last success, whether a run is going, recent log lines and snapshots."),
     ]
 
@@ -139,6 +143,10 @@ private struct ScriptRow: View {
                 Image(systemName: script.relativePath.hasSuffix(".plist") ? "clock" : "terminal")
                     .foregroundStyle(.secondary).frame(width: 16)
                 Text(script.name).font(.callout.monospaced().weight(.medium))
+                Text(script.cadence)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.7), in: .capsule)
                 Spacer()
                 status
             }
