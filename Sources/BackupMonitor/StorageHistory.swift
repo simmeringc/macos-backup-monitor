@@ -27,7 +27,7 @@ struct StorageHistory: View {
         }
     }
 
-    private struct Point: Identifiable { let date: Date; let bytes: Int64; let count: Int; var id: Date { date } }
+    struct Point: Identifiable, Equatable { let date: Date; let bytes: Int64; let count: Int; var id: Date { date } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -56,17 +56,7 @@ struct StorageHistory: View {
         return bucket(start)...max(end, bucket(start).addingTimeInterval(86_400))
     }
 
-    /// Day for 30/90 days; week for a year; for "All", day, week or month by how much history exists.
-    private var unit: Calendar.Component {
-        switch range {
-        case .month, .quarter: return .day
-        case .year: return .weekOfYear
-        case .all:
-            let first = firstUpload ?? .now
-            let span = Date.now.timeIntervalSince(first) / 86_400
-            return span <= 120 ? .day : span <= 730 ? .weekOfYear : .month
-        }
-    }
+    private var unit: Calendar.Component { Self.unit(for: range, firstUpload: firstUpload) }
 
     private var unitName: String {
         switch unit {
@@ -90,13 +80,7 @@ struct StorageHistory: View {
         Calendar.current.dateInterval(of: unit, for: date)?.start ?? date
     }
 
-    private var uploadPoints: [Point] {
-        let since = cutoff
-        let filtered = uploads.filter { upload in since.map { upload.time >= $0 } ?? true }
-        return Dictionary(grouping: filtered) { bucket($0.time) }
-            .map { Point(date: $0.key, bytes: $0.value.reduce(0) { $0 + $1.bytes }, count: $0.value.count) }
-            .sorted { $0.date < $1.date }
-    }
+    private var uploadPoints: [Point] { Self.points(uploads, unit: unit, since: cutoff) }
 
     private var sizePoints: [Point] {
         var points = model.runs.compactMap { run -> Point? in
@@ -271,7 +255,47 @@ struct StorageHistory: View {
     }
 }
 
-private struct Upload { let time: Date; let bytes: Int64 }
+struct Upload: Equatable { let time: Date; let bytes: Int64 }
+
+// MARK: - Grouping (pure, so it can be tested)
+
+extension StorageHistory {
+    /// Day for 30/90 days; week for a year; for "All", day, week or month by how much history exists.
+    nonisolated static func unit(for range: Range, firstUpload: Date?, now: Date = .now) -> Calendar.Component {
+        switch range {
+        case .month, .quarter: return .day
+        case .year: return .weekOfYear
+        case .all:
+            let span = now.timeIntervalSince(firstUpload ?? now) / 86_400
+            return span <= 120 ? .day : span <= 730 ? .weekOfYear : .month
+        }
+    }
+
+    /// Uploads since `since`, summed per day, week or month (the start of each is the bar's date).
+    nonisolated static func points(_ uploads: [Upload], unit: Calendar.Component, since: Date?,
+                                   calendar: Calendar = .current) -> [Point] {
+        let filtered = uploads.filter { upload in since.map { upload.time >= $0 } ?? true }
+        return Dictionary(grouping: filtered) { calendar.dateInterval(of: unit, for: $0.time)?.start ?? $0.time }
+            .map { Point(date: $0.key, bytes: $0.value.reduce(0) { $0 + $1.bytes }, count: $0.value.count) }
+            .sorted { $0.date < $1.date }
+    }
+
+    /// Every backup's upload, once: status.log's OK and WARN backups, plus snapshots (kept 90
+    /// days) that the log doesn't record.
+    nonisolated static func uploads(runs: [RunRecord], snapshots: [Snapshot]) -> [Upload] {
+        var seen = Set<String>()
+        var result: [Upload] = []
+        for run in runs where run.kind == .backup && (run.outcome == .ok || run.outcome == .warn) {
+            guard let bytes = run.uploadedBytes else { continue }
+            if let id = run.snapshot { seen.insert(id) }
+            result.append(Upload(time: run.date, bytes: bytes))
+        }
+        for snapshot in snapshots where !seen.contains(snapshot.shortID) {
+            if let summary = snapshot.summary { result.append(Upload(time: snapshot.time, bytes: summary.dataAddedPacked)) }
+        }
+        return result
+    }
+}
 
 /// Every backup's upload, once: status.log records, plus snapshots that predate them. Rebuilt
 /// only when the log or the snapshot list changes, since hovering redraws the chart many times a
@@ -285,17 +309,7 @@ private struct Upload { let time: Date; let bytes: Int64 }
         let key = "\(runs.count)|\(runs.first?.id ?? "")|\(snapshots.count)|\(snapshots.first?.id ?? "")"
         guard key != self.key else { return }
         self.key = key
-        var seen = Set<String>()
-        var result: [Upload] = []
-        for run in runs where run.kind == .backup && (run.outcome == .ok || run.outcome == .warn) {
-            guard let bytes = run.uploadedBytes else { continue }
-            if let id = run.snapshot { seen.insert(id) }
-            result.append(Upload(time: run.date, bytes: bytes))
-        }
-        for snapshot in snapshots where !seen.contains(snapshot.shortID) {
-            if let summary = snapshot.summary { result.append(Upload(time: snapshot.time, bytes: summary.dataAddedPacked)) }
-        }
-        uploads = result
-        first = result.map(\.time).min()
+        uploads = StorageHistory.uploads(runs: runs, snapshots: snapshots)
+        first = uploads.map(\.time).min()
     }
 }

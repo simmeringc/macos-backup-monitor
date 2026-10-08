@@ -34,8 +34,8 @@ enum B2Caps {
     static var downloadCapBytes: Int64 { capBytes(dollars: downloadCap, perByte: downloadPerGB / 1e9) }
 
     /// Downloads since midnight GMT that the logs record. A check downloads about 5% of the repository.
-    static func downloadedToday(runs: [RunRecord], storedBytes: Int64?) -> Int64 {
-        let start = dayStart()
+    static func downloadedToday(runs: [RunRecord], storedBytes: Int64?, now: Date = .now) -> Int64 {
+        let start = dayStart(now)
         return runs.filter { $0.date >= start }.reduce(0) { total, run in
             switch run.kind {
             case .restore, .restoreTest: total + (run.repositoryBytes ?? 0)
@@ -45,8 +45,9 @@ enum B2Caps {
         }
     }
 
-    static func remainingDownload(runs: [RunRecord], storedBytes: Int64?) -> Int64 {
-        max(downloadCapBytes - downloadedToday(runs: runs, storedBytes: storedBytes), 0)
+    static func remainingDownload(runs: [RunRecord], storedBytes: Int64?, capBytes: Int64 = downloadCapBytes,
+                                  now: Date = .now) -> Int64 {
+        max(capBytes - downloadedToday(runs: runs, storedBytes: storedBytes, now: now), 0)
     }
 }
 
