@@ -51,7 +51,7 @@ struct OverviewView: View {
         switch model.health {
         case .running: "Uploading changes to Backblaze B2 (\(Paths.bucket))."
         case .healthy: "Everything in ~/data and your home folders is backed up to Backblaze B2."
-        case .late: model.lastBackupRun?.outcome == .warn
+        case .late: model.lastBackupRun.map { $0.outcome == .warn && !$0.onlyVanishedFiles } == true
             ? "The last backup was saved, but some files couldn't be read."
             : "The last hourly backup didn't complete. The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail

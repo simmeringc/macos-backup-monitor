@@ -101,7 +101,7 @@ enum Audit {
 
     private static func fullDiskAccess(lastBackup: RunRecord?, latestSnapshot: Snapshot?) -> AuditItem {
         let title = "restic can read protected folders"
-        if lastBackup?.outcome == .warn || lastBackup?.detail.contains("exit 3") == true {
+        if lastBackup.map({ $0.outcome == .warn && !$0.onlyVanishedFiles }) == true || lastBackup?.detail.contains("exit 3") == true {
             return AuditItem(id: "fda", title: title, status: .fail,
                              detail: "The last backup couldn't read some files. Re-grant Full Disk Access to restic's current Homebrew path.")
         }

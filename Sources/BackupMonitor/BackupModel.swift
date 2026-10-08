@@ -118,11 +118,18 @@ final class BackupModel {
     var lastCheck: RunRecord? { runs.first { $0.kind == .check } }
 
     var health: Health {
+        Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty)
+    }
+
+    /// Late (orange) after 1.5 hours or when the last run couldn't read some files; failing (red)
+    /// after 3 hours or when the last run failed. Files deleted mid-backup don't count against it.
+    nonisolated static func health(isBackingUp: Bool, lastBackupRun: RunRecord?, lastSuccess: Date?, hasRuns: Bool,
+                                   now: Date = .now) -> Health {
         if isBackingUp { return lastBackupRun?.outcome == .fail ? .failing : .running }
-        guard let lastSuccess else { return runs.isEmpty ? .unknown : .failing }
+        guard let lastSuccess else { return hasRuns ? .failing : .unknown }
         if lastBackupRun?.outcome == .fail { return .failing }
-        if lastBackupRun?.outcome == .warn { return .late }
-        let age = Date.now.timeIntervalSince(lastSuccess)
+        if let run = lastBackupRun, run.outcome == .warn, !run.onlyVanishedFiles { return .late }
+        let age = now.timeIntervalSince(lastSuccess)
         if age > 3 * 3600 { return .failing }
         if age > 1.5 * 3600 { return .late }
         return .healthy
@@ -141,7 +148,7 @@ final class BackupModel {
 
     var recentFailures: [RunRecord] {
         let dayAgo = Date.now.addingTimeInterval(-86_400)
-        return runs.filter { [.fail, .warn].contains($0.outcome) && $0.kind != .restore && $0.date > dayAgo }
+        return runs.filter { [.fail, .warn].contains($0.outcome) && $0.kind != .restore && !$0.onlyVanishedFiles && $0.date > dayAgo }
     }
 
     func backUpNow() async {

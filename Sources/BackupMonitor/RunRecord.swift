@@ -161,6 +161,8 @@ struct RunRecord: Identifiable, Hashable {
         case (.backup, .ok):
             // A note such as "1 file vanished while being read": deleted mid-backup, nothing missed.
             return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText + (quoted.map { " · \($0)" } ?? "")
+        case (.backup, .warn) where onlyVanishedFiles:
+            return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText + (quoted.map { " · \($0)" } ?? "")
         case (.backup, .warn):
             let reason = quoted.flatMap { $0.range(of: "unreadable: ").map { String(quoted![$0.upperBound...]) } }
             return "Saved, but \(count.map { "\($0) file\($0 == 1 ? "" : "s")" } ?? "some files") couldn't be read · " + uploadText
@@ -200,6 +202,19 @@ struct RunRecord: Identifiable, Hashable {
         default:
             return detail
         }
+    }
+
+    /// A partial backup whose only unread files were deleted while restic read them (a download
+    /// finishing): the snapshot holds everything that still exists, so it counts as a success.
+    /// restic-data-backup logs these as OK with a note; a WARN line counts too when its note says
+    /// the files vanished, or its one unreadable file was "no such file or directory".
+    /// Any other unreadable file keeps the run a warning.
+    var onlyVanishedFiles: Bool {
+        guard kind == .backup, outcome == .warn, let note = quoted?.lowercased() else { return false }
+        guard let reason = note.range(of: "unreadable: ") else {
+            return note.contains("vanished while being read") && !note.contains("unreadable")
+        }
+        return count == 1 && note[reason.upperBound...].contains("no such file or directory")
     }
 
     /// The quoted reason at the end of FAIL and WARN lines, if any.
