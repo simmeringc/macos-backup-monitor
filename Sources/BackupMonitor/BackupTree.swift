@@ -83,7 +83,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                                     detail: brewfile ? "Every Homebrew app and tool, regenerated each hour"
                                                      : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
                                     coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
-        let gaps = skipped + partly
+        let gaps = skipped + partly + (brewfile ? 0 : 1)
         var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
                                    detail: "\(copied) copied into ~/data each hour" + (partly > 0 ? " (\(partly) in part)" : "")
                                        + (direct > 0 ? ", \(direct) backed up directly" : "") + ", \(skipped) not backed up",

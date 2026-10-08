@@ -51,7 +51,7 @@ struct ActivityView: View {
                 Text(run.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).monospacedDigit()
             }
             .width(min: 110, ideal: 130)
-            TableColumn("Result", value: \.outcome.rawValue) { run in
+            TableColumn("Result", value: \.shownOutcome.rawValue) { run in
                 Label(run.shownOutcome.label, systemImage: run.shownOutcome.symbol).foregroundStyle(run.shownOutcome.tint)
             }
             .width(min: 90, ideal: 100)

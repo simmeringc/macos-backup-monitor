@@ -163,6 +163,16 @@ import Testing
         defer { fixture.remove() }
         try FileManager.default.removeItem(at: fixture.base.appending(path: "Brewfile"))
         #expect(try child(try child(fixture.tree(), "Hidden files and folders"), "Brewfile").coverage == .notBackedUp)
+        // With nothing else missing, the gap alone keeps the group from claiming full coverage.
+        let fm = FileManager.default
+        try fm.removeItem(at: fixture.base)
+        try fm.createDirectory(at: fixture.home, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fixture.mirror, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.home.appending(path: ".zshrc"))
+        try Data("x".utf8).write(to: fixture.mirror.appending(path: ".zshrc"))
+        #expect(try child(fixture.tree(), "Hidden files and folders").coverage == .partial)
+        try Data("x".utf8).write(to: fixture.base.appending(path: "Brewfile"))
+        #expect(try child(fixture.tree(), "Hidden files and folders").coverage == .mirrored)
     }
 
     @Test func foldersOutsideTheMirrorStayNotBackedUp() throws {
