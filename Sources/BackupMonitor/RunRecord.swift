@@ -209,21 +209,23 @@ struct RunRecord: Identifiable, Hashable {
         }
     }
 
-    /// A partial backup whose only unread files were deleted while restic read them (a download
-    /// finishing): the snapshot holds everything that still exists, so it counts as a success.
-    /// restic-data-backup logs these as OK with a note; a WARN line counts too when its note says
-    /// the files vanished, or its one unreadable file was "no such file or directory".
-    /// Any other unreadable file keeps the run a warning.
+    /// A backup whose only unread files were deleted or moved while restic read them (a download
+    /// finishing, an app saving). restic-data-backup logs these as OK with a "vanished while being
+    /// read" note; a WARN line counts too when its note says so, or its one unreadable file was
+    /// "no such file or directory". They are shown as warnings (see shownOutcome), not as
+    /// permission problems.
     var onlyVanishedFiles: Bool {
-        guard kind == .backup, outcome == .warn, let note = quoted?.lowercased() else { return false }
+        guard kind == .backup, outcome == .ok || outcome == .warn, let note = quoted?.lowercased() else { return false }
         guard let reason = note.range(of: "unreadable: ") else {
             return note.contains("vanished while being read") && !note.contains("unreadable")
         }
         return count == 1 && note[reason.upperBound...].contains("no such file or directory")
     }
 
-    /// The outcome lists show: a warning that only lost vanished files reads as OK, as health does.
-    var shownOutcome: Outcome { onlyVanishedFiles ? .ok : outcome }
+    /// The outcome health and lists show: a backup that lost files mid-read is a warning, even
+    /// when the script logged it OK. The snapshot holds what still existed, but a vanished file
+    /// may be one that mattered, so it is worth a look.
+    var shownOutcome: Outcome { onlyVanishedFiles ? .warn : outcome }
 
     /// The quoted reason at the end of FAIL and WARN lines, if any.
     private var quoted: String? {

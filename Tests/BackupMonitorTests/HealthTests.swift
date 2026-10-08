@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import BackupMonitor
 
-/// The menu bar dot: a backup that only lost files deleted mid-read is healthy; any other
-/// unreadable file turns it orange.
+/// The menu bar dot: any backup that lost files, whether unreadable or deleted mid-read, turns it
+/// orange, and lists show it as a warning with the details kept.
 @Suite struct HealthRules {
     private let now = Date(timeIntervalSince1970: 1_791_403_065)
 
@@ -16,24 +16,28 @@ import Testing
                            lastSuccess: successAgo.map { now.addingTimeInterval(-$0) }, hasRuns: last != nil, now: now)
     }
 
-    @Test func vanishedNoteOnAWarnLineIsHealthy() throws {
+    @Test func vanishedNoteOnAWarnLineIsAWarning() throws {
         let last = try run(#"2026-10-07 20:33 WARN snapshot 9f42da6a  24 new, 603 changed  +513826237 bytes  253s  "2 files vanished while being read""#)
         #expect(last.onlyVanishedFiles)
-        #expect(health(last) == .healthy)
+        #expect(health(last) == .late)
         #expect(last.summary == "24 new, 603 changed · 513.8 MB uploaded · 2 files vanished while being read")
-        #expect(last.shownOutcome == .ok)   // Activity and Overview agree with the menu bar
+        #expect(last.shownOutcome == .warn)   // Activity and Overview agree with the menu bar
     }
 
-    @Test func oneUnreadableFileThatVanishedIsHealthy() throws {
+    @Test func oneUnreadableFileThatVanishedIsAWarning() throws {
         let last = try run(#"2026-10-07 21:02 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: lstat ~/Downloads/a.part: no such file or directory""#)
         #expect(last.onlyVanishedFiles)
-        #expect(health(last) == .healthy)
+        #expect(health(last) == .late && last.shownOutcome == .warn)
     }
 
-    @Test func vanishedOKLineIsHealthy() throws {
+    @Test func vanishedOKLineShowsAsAWarning() throws {
+        // The script logs vanished-only runs as OK; the app still flags them, keeping the note.
         let last = try run(#"2026-10-07 20:33 OK   snapshot 9f42da6a  24 new, 603 changed  +513826237 bytes  253s  "1 file vanished while being read""#)
-        #expect(!last.onlyVanishedFiles)   // not a warning at all
-        #expect(health(last) == .healthy)
+        #expect(last.onlyVanishedFiles && last.shownOutcome == .warn)
+        #expect(health(last) == .late)
+        #expect(last.summary.hasSuffix("1 file vanished while being read"))
+        let plain = try run("2026-10-07 15:02 OK   snapshot c3b67e1c  0 new, 18 changed  +72522 bytes  112s")
+        #expect(!plain.onlyVanishedFiles && plain.shownOutcome == .ok && health(plain) == .healthy)
     }
 
     @Test func otherUnreadableFilesStayLate() throws {
