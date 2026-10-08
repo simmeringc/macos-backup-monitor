@@ -29,6 +29,7 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 | Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`, described in Schedule) |
 | Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
 | Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage |
+| Folders skipped | Rebuildable tool output: folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus names in `~/.config/restic-data/excludes` (node_modules, .venv and similar, only inside data, Desktop, Documents and Downloads); Coverage shows them as "Skipped: rebuildable" |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
 | Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup); restores take restic's shared lock |
