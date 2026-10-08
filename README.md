@@ -9,7 +9,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 
 | Section | Contents |
 |---|---|
-| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange late or the last backup lost files, red failing). Files that vanished mid-backup (logged OK by the script) count as a warning everywhere, with the note kept |
+| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange warning or late, red failing). Files that vanished mid-backup (logged OK by the script) count as a warning everywhere, with the note kept |
 | Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
 | Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent, restores; filter by today, 7 days, 30 days or all time |
 | Snapshots | Every snapshot, and the files that changed versus the one before |
@@ -30,7 +30,7 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 | Config mirror | `restic-data-configs` copies selected hidden files into `~/data/config-mirror/devices/<this Mac>/live/home`, dropping the leading dot of each top-level name (`~/.claude` is `home/claude`); it never deletes `home/hermit-bot` |
 | Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
 | Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
-| What is skipped | Only caches, logs, Trash, sockets, online-only iCloud files (`--exclude-cloud-files`, so they are never downloaded) and login files tied to this Mac; all of `~/Library` (Mail, Messages, app data, Preferences) is otherwise backed up. Folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus the restic patterns in `~/.config/restic-data/excludes`. Coverage matches them the way restic does (`$HOME`, `**`, later `!` lines put things back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable names (node_modules, .venv and similar) never apply inside `~/Applications`, where apps carry them in their bundles |
+| What is skipped | Only caches (including rebuildable tool output such as node_modules), logs, Trash, sockets, system indexes (Spotlight, Biome), online-only iCloud files (`--exclude-cloud-files`, so they are never downloaded) and login files tied to this Mac; all of `~/Library` (Mail, Messages, app data, Preferences) is otherwise backed up. Folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus the restic patterns in `~/.config/restic-data/excludes`. Coverage matches them the way restic does (`$HOME`, `**`, later `!` lines put things back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable names (node_modules, .venv and similar) never apply inside `~/Applications`, where apps carry them in their bundles |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
 | Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup); restores take restic's shared lock |

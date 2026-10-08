@@ -312,4 +312,25 @@ import Testing
         #expect(inside.first { $0.name == "projects" }?.coverage == .backedUp)
         #expect(hidden.fixedChildren?.contains { $0.name == ".app.sock" } == false)
     }
+
+    @Test func wholeHomeLibraryNeverFallsBackToMirrorOnly() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        // No rule names anything inside Library: it is simply backed up, contents and all.
+        let rules = ExcludeRules(text: "$HOME/**/node_modules", home: fixture.home.path(percentEncoded: false))
+        let tree = BackupTreeNode.build(configured: ["."], snapshotPaths: nil, home: fixture.home, mirror: fixture.mirror, rules: rules)
+        let library = try child(tree, "Library")
+        #expect(library.coverage == .backedUp)
+        #expect(BackupTreeNode.loadChildren(of: library, rules: rules).allSatisfy { $0.coverage == .backedUp })
+    }
+
+    @Test func wholeHomeHiddenGroupWaitsForTheFirstSnapshot() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let home = fixture.home.path(percentEncoded: false)
+        let (before, _) = try wholeHome(fixture, snapshot: ["\(home)/data"])
+        #expect(try child(before, "Hidden files and folders").coverage == .waiting)
+        let (after, _) = try wholeHome(fixture, snapshot: [home])
+        #expect(try child(after, "Hidden files and folders").coverage == .partial)
+    }
 }

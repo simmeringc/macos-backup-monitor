@@ -105,7 +105,7 @@ enum Audit {
 
     private static func fullDiskAccess(lastBackup: RunRecord?, latestSnapshot: Snapshot?) -> AuditItem {
         let title = "restic can read protected folders"
-        if lastBackup.map({ $0.outcome == .warn && !$0.onlyVanishedFiles }) == true || lastBackup?.detail.contains("exit 3") == true {
+        if lastBackup.map(blockedByPrivacy) == true || lastBackup?.detail.contains("exit 3") == true {
             return AuditItem(id: "fda", title: title, status: .fail,
                              detail: "The last backup couldn't read some files. Re-grant Full Disk Access to restic's current Homebrew path.")
         }
@@ -123,6 +123,16 @@ enum Audit {
         id: "offmac", title: "No off-Mac alerts", status: .warn,
         detail: "If this Mac is off, dead or asleep, or Backup Monitor has quit, nobody is told that backups stopped. "
             + "Fix: have the backup ping an external heartbeat (e.g. Healthchecks.io) after each run, which emails you when pings stop.")
+
+    /// A saved-but-incomplete backup that Full Disk Access might explain. Files that vanished
+    /// mid-read are not, and neither is a plain Unix "permission denied" (a file whose own mode
+    /// shuts everyone out): only macOS privacy blocks ("operation not permitted") or an
+    /// unknown reason count.
+    static func blockedByPrivacy(_ run: RunRecord) -> Bool {
+        guard run.outcome == .warn, !run.onlyVanishedFiles else { return false }
+        let detail = run.detail.lowercased()
+        return detail.contains("operation not permitted") || !detail.contains("permission denied")
+    }
 
     /// Whether a snapshot of these paths had to read Desktop (and the other protected folders):
     /// it lists Desktop itself or the whole home folder.

@@ -249,6 +249,11 @@ import Testing
         let none = ExcludeRules(rules: [])
         #expect(none.reason(for: marked) == ExcludeRules.cacheReason)
         #expect(none.reason(for: plain) == nil)
+        // restic only honours a tag that starts with the signature.
+        let unsigned = folder.appending(path: "build")
+        try FileManager.default.createDirectory(at: unsigned, withIntermediateDirectories: true)
+        try Data("not a cache".utf8).write(to: unsigned.appending(path: "CACHEDIR.TAG"))
+        #expect(none.reason(for: unsigned) == nil)
     }
 }
 

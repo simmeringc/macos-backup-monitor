@@ -51,15 +51,10 @@ struct OverviewView: View {
         switch model.health {
         case .running: "Uploading changes to Backblaze B2 (\(Paths.bucket))."
         case .healthy: "Your home folder is backed up to Backblaze B2."
-        case .late:
-            switch model.lastBackupRun {
-            case let run? where run.onlyVanishedFiles:
-                "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
-            case let run? where run.shownOutcome == .warn:
-                "The last backup was saved, but some files couldn't be read."
-            default:
-                "The last hourly backup didn't complete. The next one should catch up."
-            }
+        case .warning: model.lastBackupRun?.onlyVanishedFiles == true
+            ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
+            : "The last backup was saved, but some files couldn't be read."
+        case .late: "The last hourly backup didn't complete. The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail
             ? "The last backup failed: \(model.lastBackupRun?.summary ?? "")"
             : "No successful backup in over 3 hours."
@@ -159,6 +154,7 @@ private struct IconLegend: View {
     private let entries: [(BackupModel.Health, String, String)] = [
         (.healthy, "No dot", "Healthy: the last backup succeeded within 90 minutes."),
         (.running, "Blue", "A backup is running right now."),
+        (.warning, "Orange", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
         (.late, "Orange", "Late: the last successful backup was 1.5 to 3 hours ago."),
         (.failing, "Red", "Failing: the last backup failed, or none succeeded in over 3 hours."),
         (.unknown, "Gray", "No backups recorded yet."),

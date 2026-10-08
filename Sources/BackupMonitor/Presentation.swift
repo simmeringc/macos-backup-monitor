@@ -5,6 +5,7 @@ extension BackupModel.Health {
         switch self {
         case .healthy: "Backups are up to date"
         case .running: "Backing up…"
+        case .warning: "Last backup had warnings"
         case .late: "Backup is late"
         case .failing: "Backups need attention"
         case .unknown: "No backups recorded yet"
@@ -16,7 +17,7 @@ extension BackupModel.Health {
         switch self {
         case .healthy: "checkmark.icloud"
         case .running: "arrow.clockwise.icloud"
-        case .late: "exclamationmark.icloud"
+        case .warning, .late: "exclamationmark.icloud"
         case .failing: "xmark.icloud"
         case .unknown: "icloud.slash"
         }
@@ -26,7 +27,7 @@ extension BackupModel.Health {
         switch self {
         case .healthy: .green
         case .running: .blue
-        case .late: .orange
+        case .warning, .late: .orange
         case .failing: .red
         case .unknown: .secondary
         }

@@ -74,7 +74,7 @@ enum SnapshotRunner {
                                   appearance: appearance, to: directory.appending(path: "restore-sheet-\(label)-\(name).png"), wait: .seconds(6))
                 }
             }
-            let states: [BackupModel.Health] = [.healthy, .running, .late, .failing, .unknown]
+            let states: [BackupModel.Health] = [.healthy, .running, .warning, .late, .failing, .unknown]
             let icons = HStack(spacing: 18) {
                 ForEach(states, id: \.self) { state in
                     Image(nsImage: MenuBarIcon.image(for: state)).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: 64)

@@ -20,7 +20,7 @@ enum MenuBarIcon {
         switch health {
         case .healthy: nil
         case .running: .systemBlue
-        case .late: .systemOrange
+        case .warning, .late: .systemOrange
         case .failing: .systemRed
         case .unknown: .systemGray
         }

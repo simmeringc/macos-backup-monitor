@@ -31,6 +31,8 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     /// For a folder that is partly backed up because the excludes file skips some of its
     /// contents: the coverage its other contents get (backed up or waiting).
     var inherits: Coverage?
+    /// ~/Library in a folder-list backup: only what the config mirror copies is covered.
+    var mirrorOnlyLibrary = false
 
     var isExpandable: Bool { fixedChildren != nil || (url != nil && !isFile) }
 
@@ -65,8 +67,10 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         var children: [BackupTreeNode] = entries(in: homeURL, includeHidden: false).map { entry in
             let url = homeURL.appending(path: entry.name)
             if entry.name == "Library", !wholeHome {
-                return BackupTreeNode(id: "home/Library", name: entry.name, detail: "Fonts and launch agents are copied via the config mirror",
-                                      coverage: .partial, url: url)
+                var library = BackupTreeNode(id: "home/Library", name: entry.name, detail: "Fonts and launch agents are copied via the config mirror",
+                                             coverage: .partial, url: url)
+                library.mirrorOnlyLibrary = true
+                return library
             }
             var node = wholeHome ? direct(entry, id: "home/\(entry.name)")
                 : BackupTreeNode(id: "home/\(entry.name)", name: entry.name, coverage: status(of: entry.name),
@@ -137,10 +141,13 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                                     detail: brewfile ? "Every Homebrew app and tool, regenerated each hour by the config mirror"
                                                      : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
                                     coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        // Before the first whole-home snapshot, everything not skipped is still waiting.
+        let waiting = nodes.contains { $0.coverage == .waiting || $0.inherits == .waiting }
         var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
                                    detail: "\(backedUp) backed up directly" + (inPart > 0 ? " (\(inPart) in part)" : "")
                                        + ", \(skipped) skipped" + (brewfile ? "" : ", Brewfile missing"),
-                                   coverage: backedUp == 0 ? .excluded : skipped + inPart > 0 || !brewfile ? .partial : .backedUp,
+                                   coverage: backedUp == 0 ? .excluded : waiting ? .waiting
+                                       : skipped + inPart > 0 || !brewfile ? .partial : .backedUp,
                                    fixedChildren: nodes)
         group.tagsEveryChild = true
         return group
@@ -237,7 +244,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             }
         }
         let library = node.id == "home/Library"
-        let insideListedLibrary = library && node.inherits == nil   // folder-list backup: Library is mirror-only
+        let insideListedLibrary = node.mirrorOnlyLibrary
         let rules = rules ?? ExcludeRules.load()
         let mirrored = ["Fonts", "LaunchAgents"]
         return entries(in: url, includeHidden: true).map { entry in
@@ -593,9 +600,7 @@ struct ExcludeRules: Sendable {
     /// Why the backup skips this item, or nil if it does not.
     func reason(for url: URL, isDirectory: Bool = true) -> String? {
         let path = url.path(percentEncoded: false)
-        if isDirectory, FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("CACHEDIR.TAG")) {
-            return Self.cacheReason
-        }
+        if isDirectory, Self.hasCacheTag(path) { return Self.cacheReason }
         let parts = Self.split(path)
         var skippedBy: Rule?
         for rule in rules where Self.match(rule.parts, parts) {
@@ -623,6 +628,14 @@ struct ExcludeRules: Sendable {
             FileManager.default.fileExists(atPath: child.path(percentEncoded: false), isDirectory: &isDirectory)
             return reason(for: child, isDirectory: isDirectory.boolValue) != nil
         }
+    }
+
+    /// restic --exclude-caches: a CACHEDIR.TAG file that starts with the standard signature.
+    static func hasCacheTag(_ folder: String) -> Bool {
+        let signature = Data("Signature: 8a477f597d28d172789f06886806bc55".utf8)
+        guard let handle = FileHandle(forReadingAtPath: (folder as NSString).appendingPathComponent("CACHEDIR.TAG")) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: signature.count)) == signature
     }
 
     // MARK: restic's matcher (internal/filter/filter.go, v0.19)

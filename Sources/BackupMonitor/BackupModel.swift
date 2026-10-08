@@ -4,7 +4,7 @@ import Observation
 /// Everything the app shows, refreshed every 10 seconds from the log files and launchd.
 @MainActor @Observable
 final class BackupModel {
-    enum Health { case healthy, running, late, failing, unknown }
+    enum Health { case healthy, running, warning, late, failing, unknown }
 
     private(set) var runs: [RunRecord] = []
     private var parsedLines: [RunRecord] = []
@@ -121,8 +121,9 @@ final class BackupModel {
         Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty)
     }
 
-    /// Late (orange) after 1.5 hours or when the last run couldn't read some files or lost files
-    /// that vanished mid-backup; failing (red) after 3 hours or when the last run failed.
+    /// Warning (orange) when the last run was saved but couldn't read some files or lost files that
+    /// vanished mid-backup; late (orange) after 1.5 hours; failing (red) after 3 hours or when the
+    /// last run failed.
     nonisolated static func health(isBackingUp: Bool, lastBackupRun: RunRecord?, lastSuccess: Date?, hasRuns: Bool,
                                    now: Date = .now) -> Health {
         if isBackingUp { return lastBackupRun?.outcome == .fail ? .failing : .running }
@@ -130,7 +131,7 @@ final class BackupModel {
         if lastBackupRun?.outcome == .fail { return .failing }
         let age = now.timeIntervalSince(lastSuccess)
         if age > 3 * 3600 { return .failing }
-        if lastBackupRun?.shownOutcome == .warn { return .late }   // unreadable or vanished files
+        if lastBackupRun?.shownOutcome == .warn { return .warning }   // saved, but files unreadable or vanished
         if age > 1.5 * 3600 { return .late }
         return .healthy
     }
