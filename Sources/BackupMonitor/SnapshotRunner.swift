@@ -39,6 +39,11 @@ enum SnapshotRunner {
                 await capture(view, size: CGSize(width: 980, height: 660), titled: true,
                               appearance: appearance, to: directory.appending(path: "\(section.slug)-\(name).png"))
             }
+            // Full-height pages, for sections below the fold.
+            for (section, height) in [(SidebarItem.schedule, 2600.0), (.storage, 1700.0), (.security, 1300.0)] {
+                await capture(MainWindow(initialSection: section).environment(model), size: CGSize(width: 980, height: height),
+                              titled: true, appearance: appearance, to: directory.appending(path: "\(section.slug)-full-\(name).png"))
+            }
             let coverage = NavigationStack {
                 CoverageView(initialExpanded: ["home", "home/data", "home/data/projects", "home/Library"])
             }.environment(model)

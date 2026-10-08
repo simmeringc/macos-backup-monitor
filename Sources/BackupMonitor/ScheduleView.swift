@@ -24,7 +24,7 @@ struct ScheduleView: View {
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
             }
             Section("Scheduled jobs") {
-                JobRow(title: "Hourly backup", detail: "Mirrors configs, backs up, daily cleanup, monthly check",
+                JobRow(title: "Hourly backup", detail: "Mirrors configs, backs up, daily cleanup, monthly check and restore test",
                        label: Paths.backupJob, state: model.backupJob)
                 JobRow(title: "Watchdog", detail: "Alerts when no backup has succeeded for 3 hours",
                        label: Paths.watchdogJob, state: model.watchdogJob)
@@ -33,8 +33,10 @@ struct ScheduleView: View {
                 LabeledContent("Every hour", value: "kept 7 days")
                 LabeledContent("Every day", value: "kept 90 days")
                 LabeledContent("After that", value: "hidden in B2 90 more days, then deleted")
-                LabeledContent("Integrity check", value: "monthly, 5% re-downloaded")
+                LabeledContent("Data check", value: "monthly, 5% re-downloaded")
+                LabeledContent("Restore test", value: "monthly, 3 random files compared")
             }
+            ScriptsSection()
             Section("Config mirror") {
                 LabeledContent("Location") {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Self.mirrorURL]) }

@@ -380,6 +380,7 @@ struct RestoreSheet: View {
 
     private var freeSpace: Int64? { job.freeSpace }
     private var tooBig: Bool { freeSpace.map { job.bytes > $0 } ?? false }
+    private var remainingDownload: Int64 { B2Caps.remainingDownload(runs: model.runs, storedBytes: model.stats?.totalSize) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -441,8 +442,8 @@ struct RestoreSheet: View {
                 if tooBig, let freeSpace {
                     Label("Not enough free space: this needs \(Format.bytes(job.bytes)) and the destination has \(Format.bytes(freeSpace)) free.",
                           systemImage: "xmark.octagon.fill").foregroundStyle(.red)
-                } else if job.bytes > 50_000_000_000 {
-                    Label("Large download. B2's daily download cap stops a restore partway once it is reached; check the cap in the B2 console first.",
+                } else if job.bytes > remainingDownload {
+                    Label("This is more than the \(Format.bytes(remainingDownload)) left under today's B2 download cap (resets \(B2Caps.nextReset.formatted(date: .omitted, time: .shortened))). The restore will stop partway when the cap is reached. Raise the cap in the B2 console first.",
                           systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
                 Text("Files go into a new folder, so nothing on this Mac is overwritten. Original dates and permissions are kept.")

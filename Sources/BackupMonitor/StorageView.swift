@@ -5,8 +5,7 @@ import SwiftUI
 struct StorageView: View {
     @Environment(BackupModel.self) private var model
 
-    /// Backblaze B2 list price, per decimal terabyte per month (checked 2026-10-07).
-    static let pricePerTBMonth = 6.95
+    static var pricePerTBMonth: Double { B2Caps.storagePerTBMonth }
 
     var body: some View {
         ScrollView {
@@ -24,7 +23,7 @@ struct StorageView: View {
                              detail: "Startup disk", symbol: "internaldrive")
                 }
                 StorageHistory()
-                caps
+                CapsCard()
             }
             .padding(24)
             .frame(maxWidth: 900, alignment: .leading)
@@ -42,18 +41,5 @@ struct StorageView: View {
         guard let stats = model.stats else { return "—" }
         let dollars = Double(stats.totalSize) / 1e12 * Self.pricePerTBMonth
         return dollars.formatted(.currency(code: "USD")) + " / month"
-    }
-
-    private var caps: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("B2 daily caps: $1 storage, $1 download (100 GB a day)", systemImage: "gauge.with.dots.needle.33percent")
-                    .font(.callout.weight(.medium))
-                Text("Raise the download cap in the B2 console before a full restore. Caps block, they don't bill.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(6)
-        }
     }
 }

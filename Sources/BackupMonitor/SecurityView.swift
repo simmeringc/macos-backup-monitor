@@ -4,7 +4,8 @@ import SwiftUI
 struct SecurityView: View {
     @Environment(BackupModel.self) private var model
 
-    private var checks: [RunRecord] { Array(model.runs.filter { $0.kind == .check }.prefix(12)) }
+    /// The last year of monthly checks: the 5% data check and the restore test.
+    private var checks: [RunRecord] { Array(model.runs.filter { $0.kind == .check || $0.kind == .restoreTest }.prefix(24)) }
 
     var body: some View {
         Form {
@@ -55,16 +56,26 @@ struct SecurityView: View {
                 LabeledContent("This Mac", value: "FileVault")
                 LabeledContent("Repository password", value: "Keychain and your password manager")
             }
-            Section("Integrity checks") {
+            Section {
                 if checks.isEmpty {
-                    Text("The first monthly check runs with the first backup of each month.").foregroundStyle(.secondary)
+                    Text("Both run with the first backup of each month.").foregroundStyle(.secondary)
                 }
                 ForEach(checks) { run in
-                    LabeledContent(run.date.formatted(date: .abbreviated, time: .shortened)) {
-                        Label(run.outcome == .ok ? "Verified" : "Failed",
+                    LabeledContent {
+                        Label(run.outcome == .ok ? (run.kind == .check ? "Verified" : "Identical") : "Failed",
                               systemImage: run.outcome.symbol).foregroundStyle(run.outcome.tint)
+                    } label: {
+                        Text(run.kind == .check ? "Data check" : "Restore test")
+                        Text(run.date.formatted(date: .abbreviated, time: .shortened) + (run.outcome == .ok ? "" : " · \(run.summary)"))
                     }
                 }
+            } header: {
+                Text("Monthly checks")
+            } footer: {
+                Text("Data check: restic downloads 5% of the backup and verifies every checksum. Restore test: 3 random files are restored and compared byte for byte with the originals.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
