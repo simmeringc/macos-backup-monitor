@@ -4,7 +4,8 @@ import Foundation
 ///   2026-10-07 15:00 START backup 13 folders
 ///   2026-10-07 15:00 OK   config mirror 504 files
 ///   2026-10-07 15:02 OK   snapshot c3b67e1c  0 new, 18 changed  +72522 bytes  112s
-///   2026-10-07 15:02 WARN snapshot 9f1e2a3b  3 new, 4 changed  +1024 bytes  80s  "2 files unreadable"
+///   2026-10-07 15:02 WARN snapshot 9f1e2a3b  3 new, 4 changed  +1024 bytes  80s  "2 files unreadable: <reason>"
+///   2026-10-07 20:33 OK   snapshot 9f42da6a  24 new, 603 changed  +513826237 bytes  253s  "1 file vanished while being read"
 ///   2026-10-07 15:02 FAIL exit 1  no snapshot  "unable to open repository"
 ///   2026-10-07 15:02 OK   forget+prune  removed 3 snapshots  41s
 ///   2026-10-07 15:03 OK   check 5%  790s
@@ -86,7 +87,7 @@ struct RunRecord: Identifiable, Hashable {
         "snapshot": #"snapshot ([0-9a-f]{8})"#, "new": #"(\d+) new"#, "changed": #"(\d+) changed"#,
         "bytes": #"\+(\d+) bytes"#, "mb": #"\+(\d+) MB"#, "duration": #"\s(\d+)s(?:\s|$)"#,
         "mirrored": #"config mirror (\d+) files"#, "removed": #"removed (\d+) snapshots"#,
-        "unreadable": #"(\d+) files unreadable"#, "size": #"repository size (\d+) bytes"#,
+        "unreadable": #"(\d+) files? unreadable"#, "size": #"repository size (\d+) bytes"#,
         "items": #"restore (\d+) items?"#, "matched": #"(\d+) files? matched"#, "restored": #"\s(\d+) bytes"#,
     ].mapValues { try! NSRegularExpression(pattern: $0) }
 
@@ -158,9 +159,12 @@ struct RunRecord: Identifiable, Hashable {
         case (.backup, .start):
             return "Started" + (detail.split(separator: " ").dropFirst().first.map { ", \($0) folders" } ?? "")
         case (.backup, .ok):
-            return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText
+            // A note such as "1 file vanished while being read": deleted mid-backup, nothing missed.
+            return "\(newFiles ?? 0) new, \(changedFiles ?? 0) changed · " + uploadText + (quoted.map { " · \($0)" } ?? "")
         case (.backup, .warn):
-            return "Saved, but \(count.map(String.init) ?? "some") files couldn't be read · " + uploadText
+            let reason = quoted.flatMap { $0.range(of: "unreadable: ").map { String(quoted![$0.upperBound...]) } }
+            return "Saved, but \(count.map { "\($0) file\($0 == 1 ? "" : "s")" } ?? "some files") couldn't be read · " + uploadText
+                + (reason.map { " · \($0)" } ?? "")
         case (.backup, .skip):
             return "Skipped: the previous run was still going"
         case (.configs, .ok):
