@@ -12,7 +12,9 @@ BIN="$(swift build -c release --show-bin-path)/BackupMonitor"
 # Quit a running copy before replacing it.
 pkill -x BackupMonitor 2>/dev/null && sleep 1 || true
 
-rm -rf "${APP:?}"
+# Replace the contents, not the bundle: a bundle deleted and recreated at the same path can show
+# up twice in Spotlight.
+rm -rf "${APP:?}/Contents"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BackupMonitor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
@@ -24,6 +26,7 @@ cp Resources/AppIcon.icns Resources/MenuBarFlame.png "$APP/Contents/Resources/"
 IDENTITY=$(security find-identity -p codesigning 2>/dev/null \
   | awk -F'"' '/"Backup Monitor Local Signing"/ { split($1, f, " "); print f[2]; exit }')
 codesign --force --sign "${IDENTITY:--}" "$APP" >/dev/null
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 if [[ -n "$IDENTITY" ]]; then signer="Backup Monitor Local Signing"; else signer="ad hoc"; fi
 echo "installed: $APP (signed: $signer)"
 
