@@ -14,7 +14,7 @@ enum B2Caps {
     static let downloadPerGB = 0.01
 
     static var storageCap: Double { UserDefaults.standard.object(forKey: storageKey) as? Double ?? 1 }
-    static var downloadCap: Double { UserDefaults.standard.object(forKey: downloadKey) as? Double ?? 10 }
+    static var downloadCap: Double { UserDefaults.standard.object(forKey: downloadKey) as? Double ?? 5 }
 
     /// Caps reset at midnight GMT.
     static func dayStart(_ now: Date = .now) -> Date {
@@ -54,7 +54,7 @@ enum B2Caps {
 struct CapsCard: View {
     @Environment(BackupModel.self) private var model
     @AppStorage(B2Caps.storageKey) private var storageCap = 1.0
-    @AppStorage(B2Caps.downloadKey) private var downloadCap = 10.0
+    @AppStorage(B2Caps.downloadKey) private var downloadCap = 5.0
     @State private var editing = false
 
     var body: some View {
