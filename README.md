@@ -107,6 +107,7 @@ key** (key ID and key), plus the Backblaze account login.
      the dot back when restoring (`home/zshrc` is `~/.zshrc`, `home/claude` is `~/.claude`,
      `home/config` is `~/.config`). Names inside those folders keep their dots. `home/Library`
      is `~/Library`. `home/hermit-bot` holds a bot's skills and is not a home folder.
+     Snapshots from before 2026-10-08 still use the dotted names (`home/.claude`).
 6. **Make a new backup key** that cannot delete, and store it with the password in Keychain
    (each `security` command asks for the value):
 
