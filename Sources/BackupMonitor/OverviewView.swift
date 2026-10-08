@@ -11,7 +11,9 @@ struct OverviewView: View {
                     StatCard(title: "Last backup", value: Format.relative(model.lastSuccess),
                              detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
                     StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
-                             detail: "Every hour, and at login", symbol: "calendar.badge.clock")
+                             detail: model.isBackingUp ? "An hour after this run finishes"
+                                 : "\(Format.clock(model.nextRun)) · an hour after the last run finished",
+                             symbol: "calendar.badge.clock")
                     StatCard(title: "Last cleanup", value: model.lastCleanup.map { Format.relative($0.date) } ?? model.lastPruneDay.map(Self.day) ?? "Not yet",
                              detail: model.lastCleanup.map { "\($0.summary) · keeps hourly 7 days, daily 90" } ?? "Keeps hourly 7 days, daily 90 days",
                              symbol: "scissors")

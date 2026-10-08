@@ -11,6 +11,7 @@ final class BackupModel {
     private var statusSignature: String?
     private(set) var lastSuccess: Date?
     private(set) var lastStart: Date?
+    private(set) var lastFinish: Date?
     private(set) var lastCheckMonth: String?
     private(set) var lastPruneDay: String?
     private(set) var backupJob = JobState()
@@ -55,6 +56,7 @@ final class BackupModel {
     func refresh() async {
         lastSuccess = Self.readEpoch(Paths.lastSuccess)
         lastStart = Self.readEpoch(Paths.lastStart)
+        lastFinish = Self.readEpoch(Paths.lastFinish)
         lastCheckMonth = Self.readText(Paths.lastCheck)
         lastPruneDay = Self.readText(Paths.lastPrune)
         watchdogJob = await JobState.read(label: Paths.watchdogJob)
@@ -127,11 +129,14 @@ final class BackupModel {
     }
 
     /// launchd fires the job every hour counted from when it last started.
+    /// launchd (StartInterval) starts the job an hour after the previous run exits, so a long run
+    /// pushes the schedule back. Without a recorded exit, the last event the job logged stands in.
+    /// If that hour has passed (the Mac was asleep), launchd runs the job as soon as it can.
     var nextRun: Date? {
-        guard let lastStart, !isBackingUp else { return nil }
-        var next = lastStart.addingTimeInterval(Paths.jobInterval)
-        while next < .now { next = next.addingTimeInterval(Paths.jobInterval) }
-        return next
+        guard !isBackingUp else { return nil }
+        let jobKinds: Set<RunRecord.Kind> = [.backup, .configs, .cleanup, .check, .size, .restoreTest]
+        guard let finished = lastFinish ?? runs.first(where: { jobKinds.contains($0.kind) })?.date else { return nil }
+        return max(finished.addingTimeInterval(Paths.jobInterval), .now)
     }
 
     var recentFailures: [RunRecord] {

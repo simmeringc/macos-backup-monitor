@@ -9,6 +9,8 @@ enum Paths {
     static let statusLog = logDir.appending(path: "status.log")
     static let lastSuccess = logDir.appending(path: "last-success")
     static let lastStart = logDir.appending(path: "last-start")
+    /// When the backup script last exited; launchd starts the next run an hour after that.
+    static let lastFinish = logDir.appending(path: "last-finish")
     static let lastCheck = logDir.appending(path: "last-check")
     static let lastPrune = logDir.appending(path: "last-prune")
     static let currentRun = logDir.appending(path: "current-run.jsonl")
