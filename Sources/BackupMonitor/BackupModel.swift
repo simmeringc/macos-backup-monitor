@@ -121,9 +121,10 @@ final class BackupModel {
         Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty)
     }
 
-    /// Warning (orange) when the last run was saved but couldn't read some files or lost files that
-    /// vanished mid-backup; late (orange) after 1.5 hours; failing (red) after 3 hours or when the
-    /// last run failed.
+    /// Failing (red) after 3 hours or when the last run failed; late (orange) after 1.5 hours, even
+    /// if the last run also had warnings, so an overdue backup is never hidden; otherwise warning
+    /// (orange) when the last run was saved but couldn't read some files or lost files that
+    /// vanished mid-backup.
     nonisolated static func health(isBackingUp: Bool, lastBackupRun: RunRecord?, lastSuccess: Date?, hasRuns: Bool,
                                    now: Date = .now) -> Health {
         if isBackingUp { return lastBackupRun?.outcome == .fail ? .failing : .running }
@@ -131,8 +132,8 @@ final class BackupModel {
         if lastBackupRun?.outcome == .fail { return .failing }
         let age = now.timeIntervalSince(lastSuccess)
         if age > 3 * 3600 { return .failing }
-        if lastBackupRun?.shownOutcome == .warn { return .warning }   // saved, but files unreadable or vanished
         if age > 1.5 * 3600 { return .late }
+        if lastBackupRun?.shownOutcome == .warn { return .warning }   // saved, but files unreadable or vanished
         return .healthy
     }
 

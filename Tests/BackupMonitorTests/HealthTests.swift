@@ -60,7 +60,8 @@ import Testing
 
     @Test func ageStillApplies() throws {
         let vanished = try run(#"2026-10-07 20:33 WARN snapshot 9f42da6a  1 new, 0 changed  +1 bytes  5s  "1 file vanished while being read""#)
-        #expect(health(vanished, successAgo: 2 * 3600) == .warning)
+        #expect(health(vanished, successAgo: 1 * 3600) == .warning)
+        #expect(health(vanished, successAgo: 2 * 3600) == .late)      // overdue beats the warning
         #expect(health(vanished, successAgo: 4 * 3600) == .failing)
     }
 
@@ -85,8 +86,11 @@ import Testing
         let mode000 = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: open ~/Library/x/tombstone/a: permission denied""#)
         let vanished = try run(#"2026-10-08 15:00 OK   snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file vanished while being read""#)
         let bare = try run("2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s")
-        #expect(Audit.blockedByPrivacy(tcc) && Audit.blockedByPrivacy(bare))
-        #expect(!Audit.blockedByPrivacy(mode000) && !Audit.blockedByPrivacy(vanished))
+        let io = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: read ~/disk.img: input/output error""#)
+        let seeLog = try run(#"2026-10-08 15:00 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "2 files unreadable: see restic-2026-10.log""#)
+        #expect(Audit.blockedByPrivacy(tcc) && Audit.blockedByPrivacy(bare) && Audit.blockedByPrivacy(seeLog))
+        // The script logs a privacy error first when there is one, so another named reason rules it out.
+        #expect(!Audit.blockedByPrivacy(mode000) && !Audit.blockedByPrivacy(vanished) && !Audit.blockedByPrivacy(io))
         #expect(health(mode000) == .warning)   // still a warning, just not an FDA one
     }
 }

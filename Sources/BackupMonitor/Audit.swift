@@ -114,7 +114,7 @@ enum Audit {
                              detail: "Not verified yet: no finished snapshot includes Desktop, Documents, Downloads or Photos.")
         }
         return AuditItem(id: "fda", title: title, status: .pass,
-                         detail: "Snapshot \(latestSnapshot.shortID) read Desktop, Documents, Downloads and Photos without errors.")
+                         detail: "Snapshot \(latestSnapshot.shortID) read Desktop, Documents, Downloads and Photos without macOS privacy errors.")
     }
 
     /// Every alert comes from this Mac: if it is off, dead or asleep, or the app has quit, nothing
@@ -124,14 +124,16 @@ enum Audit {
         detail: "If this Mac is off, dead or asleep, or Backup Monitor has quit, nobody is told that backups stopped. "
             + "Fix: have the backup ping an external heartbeat (e.g. Healthchecks.io) after each run, which emails you when pings stop.")
 
-    /// A saved-but-incomplete backup that Full Disk Access might explain. Files that vanished
-    /// mid-read are not, and neither is a plain Unix "permission denied" (a file whose own mode
-    /// shuts everyone out): only macOS privacy blocks ("operation not permitted") or an
-    /// unknown reason count.
+    /// A saved-but-incomplete backup that Full Disk Access might explain: a macOS privacy block
+    /// ("operation not permitted") or no logged reason. The backup script logs a privacy error as
+    /// the first reason whenever the run had one, so any other named reason (a mode-000 "permission
+    /// denied", an I/O error, files that vanished mid-read) rules Full Disk Access out.
     static func blockedByPrivacy(_ run: RunRecord) -> Bool {
         guard run.outcome == .warn, !run.onlyVanishedFiles else { return false }
         let detail = run.detail.lowercased()
-        return detail.contains("operation not permitted") || !detail.contains("permission denied")
+        if detail.contains("operation not permitted") { return true }
+        guard let named = detail.range(of: "unreadable: ") else { return true }
+        return detail[named.upperBound...].hasPrefix("see ")   // "see <log>": no reason was captured
     }
 
     /// Whether a snapshot of these paths had to read Desktop (and the other protected folders):
