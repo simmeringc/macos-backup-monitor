@@ -40,7 +40,7 @@ struct BackupScript: Identifiable, Sendable {
                "Mirrors config files and backs up the folders in backup-paths. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
         script("restic-data-configs", "Every hour",
-               "Before each backup: copies config files into ~/data so the backup carries them (shell settings, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
+               "Before each backup: copies config files into ~/data so the backup carries them (shell settings and history, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
                activity: { $0.kind == .configs }),
         script("restic-data-restore-test", "Monthly",
                "On the first run of the month, after the 5% check: restores 3 random unchanged files under ~/data and compares them byte for byte with the originals.",
