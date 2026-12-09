@@ -386,9 +386,7 @@ from step 5 and the repository password, and give the Mac the old host name so c
 restore test carry on with the same history. Setup saves both in Keychain, so the `security`
 commands in step 5 can be skipped.
 
-## License and trademarks
-
-Backup Monitor is released under the [MIT License](LICENSE).
+## Trademarks
 
 Backblaze and B2 are trademarks of Backblaze, Inc. restic is an independent open source
 project. Apple, Mac, macOS, iCloud and Keychain are trademarks of Apple Inc. Backup Monitor is
