@@ -47,6 +47,23 @@ watch
 [[ ! -s $CALLS ]] || fail "alerted right after a successful backup: $(<$CALLS)"
 ok "alerts for an old last success, stays quiet after a fresh one"
 
+# A damaged first-seen file starts counting again; it never alerts with a nonsense age or stops the watchdog.
+for bad in abc 12x '' $(( now + 99999 )); do
+  rm -f "$LOG/last-success"; print -r -- "$bad" > "$LOG/watchdog-first-seen"
+  watch || fail "the watchdog failed on a first-seen file containing '$bad'"
+  [[ ! -s $CALLS ]] || fail "alerted on a first-seen file containing '$bad': $(<$CALLS)"
+  [[ $(<$LOG/watchdog-first-seen) == <-> ]] || fail "first-seen was not rewritten after '$bad'"
+done
+# A damaged last-success counts as no backup yet.
+print -r -- 12x > "$LOG/last-success"; rm -f "$LOG/watchdog-first-seen"
+watch || fail "the watchdog failed on a damaged last-success"
+[[ ! -s $CALLS ]] || fail "alerted on a damaged last-success: $(<$CALLS)"
+# After a successful backup the first-seen file is dropped, so a later loss of last-success starts fresh.
+print $now > "$LOG/watchdog-first-seen"; print $now > "$LOG/last-success"
+watch
+[[ ! -e $LOG/watchdog-first-seen ]] || fail "first-seen survived a successful backup"
+ok "a damaged first-seen or last-success file never causes a false alert, and first-seen is dropped after a success"
+
 # The notify fallback passes text as AppleScript arguments, so quotes and backslashes are just text.
 ! grep -q 'osascript -e' "$SRC/bin/restic-data-notify" || fail "notify still builds AppleScript from the message"
 payload='\" & (2+2) -- "quoted" \\'
