@@ -85,8 +85,9 @@ Open Backup Monitor. With no settings yet, it opens a setup window that walks th
 6. **Full Disk Access**: how to give it to restic.
 7. **Finish**: Set Up tests the connection (or creates the repository), saves the password and
    key in the login keychain, writes the settings, installs the scripts and jobs, and starts
-   the first backup with its progress shown. If a step fails, it says why and changes nothing
-   after it.
+   the first backup with its progress shown. If you turn off **Run the first backup now** on the
+   review page, the jobs load without starting one and the first backup runs one interval later.
+   If a step fails, it says why and changes nothing after it.
 
 Later, Schedule > Setup > **Edit Settings** changes the folders, skip rules, schedule, history,
 host name and monthly checks, and **Run Setup Again** moves to other storage or a new password.
@@ -124,6 +125,7 @@ is kept in `~/Library/Application Support/Backup Monitor/replaced/`.
 ```sh
 backup/install.sh status        # what is installed and whether it matches this copy
 backup/install.sh --dry-run     # what an install would change, changing nothing
+backup/install.sh --no-first-run   # load the jobs without starting a backup now (the next one is one interval away)
 backup/install.sh uninstall     # unload the jobs, remove scripts and plists (--purge: settings and logs too)
 ```
 

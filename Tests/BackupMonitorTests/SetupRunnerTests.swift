@@ -174,3 +174,25 @@ actor TaskLog {
         }
     }
 }
+
+/// "Run the first backup now": on by default, and only a load-time choice, never a setting on disk.
+@Suite struct FirstBackupChoice {
+    @Test func onByDefault() {
+        #expect(SetupAnswers(host: "mac").runFirstBackup)
+    }
+
+    @Test func installerArgumentsFollowTheChoice() {
+        #expect(SetupRunner.installerArguments(loadJobs: true, runFirstBackup: true) == ["install"])
+        #expect(SetupRunner.installerArguments(loadJobs: true, runFirstBackup: false) == ["install", "--no-first-run"])
+        // Tests and the screenshot renderer load nothing, so the choice has nothing to skip.
+        #expect(SetupRunner.installerArguments(loadJobs: false, runFirstBackup: true) == ["install", "--no-load"])
+        #expect(SetupRunner.installerArguments(loadJobs: false, runFirstBackup: false) == ["install", "--no-load"])
+    }
+
+    @Test func notWrittenToTheConfig() {
+        var answers = SetupAnswers(host: "mac")
+        answers.runFirstBackup = false
+        let keys = answers.configValues(home: "/Users/alex", resticBinary: "/opt/homebrew/bin/restic", passwordFile: nil).map(\.0)
+        #expect(!keys.contains { $0.localizedCaseInsensitiveContains("FIRST") })
+    }
+}

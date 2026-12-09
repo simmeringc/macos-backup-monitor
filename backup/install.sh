@@ -14,6 +14,9 @@
 #   --porcelain      status as tab-separated lines (kind, name, state, detail), read by the app
 #   --purge          uninstall also removes the settings folder and the logs
 #   --force          reload or unload the backup job even while a backup is running
+#   --no-first-run   load the jobs without starting them: the first backup then runs one schedule
+#                    interval later. The jobs still run at every login, because the plists on
+#                    disk keep RunAtLoad; only the load done by this command skips it.
 #
 # Settings live in ~/.config/backup-monitor (config, backup-paths, excludes, mirror-rules) and
 # are never overwritten. Secrets stay in Keychain. Files this replaces or removes that it did
@@ -23,10 +26,12 @@ emulate -L zsh
 setopt no_unset pipe_fail
 
 SRC=${0:A:h}
+# Tests point this at a stand-in so no real job is loaded.
+LAUNCHCTL=${BACKUP_MONITOR_LAUNCHCTL:-/bin/launchctl}
 LABELS=(com.simmeringc.restic-data-backup com.simmeringc.restic-data-watchdog)
 BACKUP_LABEL=$LABELS[1]
 
-command=install dry=0 destdir="" load=1 porcelain=0 purge=0 force=0
+command=install dry=0 destdir="" load=1 porcelain=0 purge=0 force=0 first_run=1
 while (( $# )); do
   case $1 in
     install|update|status|uninstall) command=$1 ;;
@@ -37,6 +42,7 @@ while (( $# )); do
     --porcelain) porcelain=1 ;;
     --purge) purge=1 ;;
     --force) force=1 ;;
+    --no-first-run) first_run=0 ;;
     -h|--help) sed -n '2,/^emulate/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) print -u2 -r -- "install.sh: unknown argument $1 (see --help)"; exit 64 ;;
   esac
@@ -96,7 +102,7 @@ render_plist() {   # render_plist <label> <output>
   print -r -- "$text" > "$2"
 }
 
-loaded() { /bin/launchctl print "gui/$UID_/$1" >/dev/null 2>&1; }
+loaded() { $LAUNCHCTL print "gui/$UID_/$1" >/dev/null 2>&1; }
 backup_running() {
   [[ -d $LOG_DIR/.running ]] && /usr/bin/pgrep -f "^${RESTIC_BIN:-/opt/homebrew/bin/restic} (backup|forget|prune|check)" >/dev/null
 }
@@ -278,11 +284,20 @@ do_install() {
         say "  waiting  $label: a backup is running; run the installer again after it finishes to load the new plist"
       else
         if loaded "$label"; then
-          run /bin/launchctl bootout "gui/$UID_/$label"
+          run $LAUNCHCTL bootout "gui/$UID_/$label"
           (( dry )) || for i in {1..20}; do loaded "$label" || break; sleep 0.25; done
         fi
-        run /bin/launchctl enable "gui/$UID_/$label"
-        run /bin/launchctl bootstrap "gui/$UID_" "$plist" || die "launchctl could not load $label"
+        run $LAUNCHCTL enable "gui/$UID_/$label"
+        # RunAtLoad starts a job the moment it loads. To skip that once, load a copy of the plist
+        # with RunAtLoad off; launchd keeps what it read, and the file on disk is unchanged.
+        local boot=$plist skipdir=""
+        if (( ! first_run && ! dry )); then
+          skipdir=$(mktemp -d "${TMPDIR:-/tmp}/backup-monitor-load.XXXXXX")
+          boot=$skipdir/${plist:t}
+          sed 's|<key>RunAtLoad</key><true/>|<key>RunAtLoad</key><false/>|' "$plist" > "$boot"
+        fi
+        run $LAUNCHCTL bootstrap "gui/$UID_" "$boot" || { [[ -z $skipdir ]] || rm -rf -- "$skipdir"; die "launchctl could not load $label"; }
+        [[ -z $skipdir ]] || rm -rf -- "$skipdir"
         run rm -f "$pending"
         did loaded load "$label"
       fi
@@ -393,7 +408,7 @@ do_uninstall() {
       if [[ $label == $BACKUP_LABEL ]] && backup_running && (( ! force )); then
         die "a backup is running; wait for it to finish, or pass --force to stop it"
       fi
-      run /bin/launchctl bootout "gui/$UID_/$label" && did unloaded unload "$label"
+      run $LAUNCHCTL bootout "gui/$UID_/$label" && did unloaded unload "$label"
     done
   fi
   for label in $LABELS; do

@@ -702,7 +702,7 @@ private struct StepLine: View {
 
 private struct FinishPage: View {
     @Environment(BackupModel.self) private var model
-    let flow: SetupFlow
+    @Bindable var flow: SetupFlow
     var onClose: () -> Void
     @State private var showDetail = false
 
@@ -711,7 +711,9 @@ private struct FinishPage: View {
         let started = flow.running || flow.failure != nil || flow.finished
         StepPage(title: flow.finished ? "You are all set" : "Review and set up",
                  subtitle: flow.finished
-                    ? "Backups now run \(BackupConfig.describeInterval(answers.intervalMinutes)). The first one is the big one; it runs in the background, so you can close this window."
+                    ? (answers.runFirstBackup || flow.rerun
+                        ? "Backups now run \(BackupConfig.describeInterval(answers.intervalMinutes)). The first one is the big one; it runs in the background, so you can close this window."
+                        : "Backups now run \(BackupConfig.describeInterval(answers.intervalMinutes)). The first one starts on schedule, in about \(BackupConfig.intervalLength(answers.intervalMinutes)).")
                     : "Check your choices. Set Up tests the connection first and changes nothing if it fails.",
                  problems: answers.allProblems(home: flow.environment.home)) {
             if let failure = flow.failure {
@@ -734,7 +736,12 @@ private struct FinishPage: View {
                         TaskRow(title: task.title(for: answers.choice), state: flow.state(of: task))
                     }
                     if flow.finished {
-                        FirstBackupRow(first: !flow.rerun)
+                        if answers.runFirstBackup || flow.rerun {
+                            FirstBackupRow(first: !flow.rerun)
+                        } else {
+                            Label("First backup starts on schedule, in about \(BackupConfig.intervalLength(answers.intervalMinutes))", systemImage: "clock")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -746,6 +753,13 @@ private struct FinishPage: View {
                     LabeledContent("Back up", value: answers.wholeHome ? "Whole home folder" : answers.folders.map { "~/\($0)" }.joined(separator: ", "))
                     LabeledContent("Schedule", value: BackupConfig.describeInterval(answers.intervalMinutes).capitalizedFirst)
                     LabeledContent("History", value: "Every backup for \(answers.keepAllDays) days, one a day for \(answers.keepDailyDays) days")
+                }
+                if !flow.rerun && !started {
+                    Section {
+                        Toggle("Run the first backup now", isOn: $flow.answers.runFirstBackup)
+                    } footer: {
+                        SectionNote("The first backup uploads everything, so it takes the longest. Turn this off to let it start on schedule, in about \(BackupConfig.intervalLength(answers.intervalMinutes)).")
+                    }
                 }
             }
         }

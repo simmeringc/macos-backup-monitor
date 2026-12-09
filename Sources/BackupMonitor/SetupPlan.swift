@@ -75,6 +75,9 @@ struct SetupAnswers: Equatable, Sendable {
     var keepAllDays = 7
     var keepDailyDays = 90
     var watchdogHours = 3
+    /// Start the first backup as soon as setup finishes. Off: it starts on schedule, one interval
+    /// later. Not a setting on disk; it only shapes how the jobs are loaded.
+    var runFirstBackup = true
 
     init(host: String = SetupAnswers.defaultHost, excludes: String = "") {
         self.host = host

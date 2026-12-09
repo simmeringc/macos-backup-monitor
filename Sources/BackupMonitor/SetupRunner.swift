@@ -263,12 +263,20 @@ struct SetupRunner: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path(percentEncoded: false))
     }
 
+    /// The installer's arguments: `--no-load` for tests, `--no-first-run` to load the jobs without
+    /// starting a backup at once.
+    static func installerArguments(loadJobs: Bool, runFirstBackup: Bool) -> [String] {
+        var arguments = ["install"]
+        if !loadJobs { arguments.append("--no-load") }
+        if loadJobs && !runFirstBackup { arguments.append("--no-first-run") }
+        return arguments
+    }
+
     private func install() async throws {
         guard let installer = environment.backupFolder?.appending(path: "install.sh") else {
             throw SetupFailure(task: .install, message: "The installer is missing from the app. Download Backup Monitor again.")
         }
-        var arguments = ["install"]
-        if !environment.loadJobs { arguments.append("--no-load") }
+        let arguments = Self.installerArguments(loadJobs: environment.loadJobs, runFirstBackup: answers.runFirstBackup)
         let result = await Shell.run(installer.path(percentEncoded: false), arguments, environment: ["HOME": environment.homePath])
         guard result.status == 0 else {
             let detail = (result.output + "\n" + result.errorOutput).trimmingCharacters(in: .whitespacesAndNewlines)

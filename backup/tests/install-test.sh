@@ -90,4 +90,38 @@ inst uninstall --purge >/dev/null
 [[ ! -e $CONF ]] || fail "--purge kept the settings"
 ok "uninstall removes the scripts and jobs; --purge removes the settings"
 
+# Loading: a stand-in launchctl records what is bootstrapped, so nothing real is loaded.
+for mode in now later; do
+  H=$(mktemp -d "${TMPDIR:-/tmp}/bm-load-test.XXXXXX")
+  mkdir -p "$H/state" "$H/.config/backup-monitor"
+  cat > "$H/launchctl" <<'STUB'
+#!/bin/zsh
+# usage: launchctl print|enable|bootstrap|bootout ...; state lives next to this script
+D=${0:A:h}/state
+case $1 in
+  print) [[ -e $D/loaded-${2:t} ]] ;;
+  bootstrap) cp "$3" "$D/booted-${3:t}"; : > "$D/loaded-${${3:t}%.plist}" ;;
+  bootout) rm -f "$D/loaded-${2:t}" ;;
+esac
+STUB
+  chmod +x "$H/launchctl"
+  cp "$SRC/examples/config" "$H/.config/backup-monitor/config"
+  sed -i '' -e 's/my-backup-bucket/test-bucket/' -e 's/^RESTIC_HOST=.*/RESTIC_HOST="test-host"/' "$H/.config/backup-monitor/config"
+  flag=(); [[ $mode == later ]] && flag=(--no-first-run)
+  out=$(HOME=$H BACKUP_MONITOR_CONFIG_DIR= BACKUP_MONITOR_LAUNCHCTL=$H/launchctl "$SRC/install.sh" install $flag 2>&1) || fail "install ($mode) failed: $out"
+  for job in backup watchdog; do
+    label=com.simmeringc.restic-data-$job
+    [[ -e $H/state/loaded-$label ]] || fail "$job was not loaded ($mode)"
+    booted=$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$H/state/booted-$label.plist")
+    disk=$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$H/Library/LaunchAgents/$label.plist")
+    [[ $disk == true ]] || fail "the plist on disk must keep RunAtLoad (login catch-up): $disk"
+    if [[ $mode == now ]]; then [[ $booted == true ]] || fail "the first backup should start at load: $booted"
+    else [[ $booted == false ]] || fail "--no-first-run should load with RunAtLoad off: $booted"; fi
+  done
+  leftovers=("${TMPDIR:-/tmp}"/backup-monitor-load.*(N))
+  (( ! $#leftovers )) || fail "a temporary plist was left behind ($mode)"
+  rm -rf -- "$H"
+done
+ok "the jobs load with RunAtLoad by default, and --no-first-run skips only the load-time run"
+
 print "$pass installer checks passed"
