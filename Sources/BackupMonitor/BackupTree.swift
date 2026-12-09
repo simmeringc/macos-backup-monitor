@@ -422,6 +422,7 @@ struct CoverageView: View {
             }
             ExclusionsSection(groups: exclusions, counted: exclusionsCounted, loaded: exclusionsLoaded,
                               truncated: exclusionsTruncated, highlightsIncomplete: highlightsIncomplete,
+                              unreadable: rules.unreadablePatterns,
                               selected: $selectedExclusion, edit: { editingSettings = true })
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -628,7 +629,7 @@ private struct CoverageRow: View {
             }
         }
         .padding(.vertical, 2)
-        .background(highlight == .skipped ? Color.accentColor.opacity(0.22) : (highlight == .contains ? Color.accentColor.opacity(0.08) : Color.clear),
+        .background(highlight == .skipped ? Color.accentColor.opacity(0.22) : (highlight == .contains ? Color.accentColor.opacity(0.12) : Color.clear),
                     in: .rect(cornerRadius: 4))
         .contentShape(Rectangle())
         .onTapGesture { if node.isExpandable { toggle() } }
@@ -677,7 +678,7 @@ struct ExcludeRules: Sendable {
         var reason: String?
         var block = 0
         var rules: [Rule] = []
-        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { reason = nil; block += 1; continue }
             if line.hasPrefix("#") {
@@ -728,6 +729,11 @@ struct ExcludeRules: Sendable {
 
     /// The plain-words reasons of the blocks that skip something inside this folder: the same rules
     /// `skipsSomethingInside` looks at, in file order and without repeats.
+    /// Patterns restic refuses to run with, as written ("!" lines keep their "!").
+    var unreadablePatterns: [String] {
+        rules.filter(\.invalid).map { ($0.negated ? "!" : "") + $0.pattern }
+    }
+
     func rulesInside(_ url: URL) -> [String] {
         var seen = Set<String>()
         return ruleIndexesInside(url).compactMap {
@@ -896,6 +902,8 @@ private struct ExclusionsSection: View {
     let loaded: Bool
     let truncated: Bool
     let highlightsIncomplete: Bool
+    /// Every pattern restic cannot read, "!" lines included (those have no row of their own).
+    let unreadable: [String]
     @Binding var selected: Int?
     let edit: () -> Void
 
@@ -956,10 +964,11 @@ private struct ExclusionsSection: View {
             .textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                if groups.contains(where: { !$0.invalidPatterns.isEmpty }) {
-                    Label("restic stops on a pattern it cannot read, so a backup fails until it is fixed. Use Edit… to correct the marked patterns.",
+                if !unreadable.isEmpty {
+                    Label("restic stops on a pattern it cannot read, so a backup fails until it is fixed. Use Edit… to correct: \(unreadable.joined(separator: ", "))",
                           systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
+                        .textSelection(.enabled)
                 }
                 if truncated {
                     Text("The home folder is very large, so the counts stopped early and are lower than the real numbers.")

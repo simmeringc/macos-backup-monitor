@@ -153,6 +153,12 @@ import Testing
         #expect(rules.groups[0].invalidPatterns == ["~/k/[]]", "~/z/[a-"])
     }
 
+    @Test func malformedNegatedPatternsAreListedToo() {
+        let rules = ExcludeRules(text: "# Skipped: a\n$HOME/a\n!$HOME/a/[]]\n", home: "/Users/alex")
+        #expect(rules.unreadablePatterns == ["!~/a/[]]"])
+        #expect(rules.groups[0].invalidPatterns.isEmpty)
+    }
+
     @Test func windowsLineEndingsReadLikeUnixOnes() {
         let rules = ExcludeRules(text: "# Skipped: logs\r\n$HOME/q/plain\r\n\r\n$HOME/other\r\n", home: "/Users/alex")
         #expect(rules.rules.count == 2 && rules.rules[0].reason == "Logs" && rules.rules[0].pattern == "~/q/plain")
@@ -167,7 +173,7 @@ import Testing
         try fm.createDirectory(at: root.appending(path: "t/inner"), withIntermediateDirectories: true)
         try Data("Signature: 8a477f597d28d172789f06886806bc55".utf8).write(to: root.appending(path: "t/CACHEDIR.TAG"))
         let rules = ExcludeRules(text: "# Skipped: whole\n$HOME/a/b\n$HOME/a/b/c\n\n# Skipped: inner\n$HOME/t/inner\n", home: root.path)
-        // ~/a/b is skipped whole, so the rule for ~/a/b/c hits nothing; ~/t is a cache folder restic never enters.
+        // ~/a/b is skipped whole, so the rule for ~/a/b/c hits nothing; ~/t is a cache folder, and restic keeps only its tag file.
         #expect(rules.rulesInside(root.appending(path: "a")) == ["Whole"])
         #expect(rules.rulesInside(root).sorted() == ["Whole"])
     }
