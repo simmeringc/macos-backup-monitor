@@ -694,8 +694,8 @@ struct ExcludeRules: Sendable {
         return rules[index].reason
     }
 
-    /// Whether a rule for a specific place (no `**`) skips something inside this folder, which is
-    /// then has exclusions. Names skipped at any depth (node_modules and the like) do not
+    /// Whether a rule for a specific place (no `**`) skips something inside this folder, which then
+    /// has exclusions. Names skipped at any depth (node_modules and the like) do not
     /// count, or every folder would have exclusions.
     func skipsSomethingInside(_ url: URL) -> Bool {
         // Same rules as the row's "Excludes:" sub-line, so a folder is "Has exclusions" only when
@@ -744,7 +744,11 @@ struct ExcludeRules: Sendable {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return false }
         let rest = Array(remaining.dropFirst())
         return names.contains { name in
-            fnmatch(part, name, 0) == 0 && reaches((path == "/" ? "" : path) + "/" + name, rest, rule: index)
+            let child = (path == "/" ? "" : path) + "/" + name
+            guard Self.part(part, matches: name) else { return false }
+            // restic does not follow a symlink inside the backup, so neither does this check.
+            if !rest.isEmpty, (try? FileManager.default.destinationOfSymbolicLink(atPath: child)) != nil { return false }
+            return reaches(child, rest, rule: index)
         }
     }
 
@@ -771,6 +775,18 @@ struct ExcludeRules: Sendable {
     }
 
     static func match(_ pattern: ArraySlice<String>, _ path: ArraySlice<String>) -> Bool {
+        if pattern.filter({ $0 == "**" }).count > 1 {
+            // restic expands the first ** to at most len(path) - len(pattern) + 1 components (the
+            // length still counts the other **). Keep that bound so rare shapes agree with restic.
+            let wildcard = pattern.firstIndex(of: "**")!
+            let prefix = Array(pattern[..<wildcard]), suffix = Array(pattern[pattern.index(after: wildcard)...])
+            var stars = 0
+            while stars <= path.count - pattern.count + 1 {
+                if match((prefix + Array(repeating: "*", count: stars) + suffix)[...], path) { return true }
+                stars += 1
+            }
+            return false
+        }
         if pattern.contains("**") {
             var minOffset = 0
             if pattern.first != "/", path.first == "/" { minOffset = 1 }
@@ -820,7 +836,7 @@ struct ExcludeRules: Sendable {
     /// One path component against one pattern component. Plain names (most of them) are compared
     /// directly; only those with glob characters go through fnmatch.
     @inline(__always) static func part(_ pattern: String, matches name: String) -> Bool {
-        if !pattern.utf8.contains(where: { $0 == 42 || $0 == 63 || $0 == 91 || $0 == 92 }) { return pattern == name }
+        if !pattern.utf8.contains(where: { $0 == 42 || $0 == 63 || $0 == 91 || $0 == 92 }) { return pattern.utf8.elementsEqual(name.utf8) }
         return fnmatch(pattern, name, 0) == 0
     }
 

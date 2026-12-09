@@ -85,8 +85,8 @@ enum ExclusionCounter {
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 let isDirectory = values?.isDirectory == true && values?.isSymbolicLink != true
                 let path = url.path(percentEncoded: false)
-                // restic's --exclude-caches: it never enters a folder marked with CACHEDIR.TAG, so
-                // nothing inside is counted, and the folder itself is not counted under a rule.
+                // restic's --exclude-caches keeps only the folder and its CACHEDIR.TAG and skips the
+                // rest, so nothing inside is counted, and the folder is not counted under a rule.
                 if isDirectory, ExcludeRules.hasCacheTag(path) {
                     walker.skipDescendants()
                     continue

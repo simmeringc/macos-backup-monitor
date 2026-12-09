@@ -238,6 +238,10 @@ import Testing
         #expect(m("/home/user/repos/**/target", "/home/user/repos/repo2_workspace/project1/target"))
         #expect(!m("/home/user/repos/**/target", "/home/user/repos/repo3/src"))
         #expect(m("/a/**/b/**/c", "/a/x/b/y/z/c/file") && !m("/a/**/b/**/c", "/a/x/c/b"))
+        // restic's bound on the first ** (checked against restic 0.19.1).
+        #expect(!m("/a/**/b/**/c", "/a/x/y/b/c") && !m("/p/**/y/**/z.log", "/p/q1/q2/y/z.log"))
+        // Plain names compare byte for byte, like restic: NFC and NFD spellings differ.
+        #expect(!m("/u/caf\u{E9}", "/u/cafe\u{301}"))
         #expect(m("/a/**", "/a/x") && m("**/*.sock", "/home/u/run/app.sock") && !m("/a/**/b", "/x/a/b"))
         #expect(m("/a/b?d/[ce]", "/a/bcd/e") && !m("/a/b?d/[ce]", "/a/bd/e"))
     }
