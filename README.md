@@ -65,7 +65,7 @@ and Restore writes into a new folder you confirm.
   </tr>
 </table>
 
-## What it shows
+## Features
 
 | Section | Contents |
 |---|---|
@@ -82,7 +82,7 @@ and Restore writes into a new folder you confirm.
 Backup alerts are notifications. The scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
 
-## Install
+## Getting started
 
 Open Backup Monitor. With no settings yet, it opens a setup window that walks through:
 
@@ -103,25 +103,33 @@ Open Backup Monitor. With no settings yet, it opens a setup window that walks th
 Later, Schedule > Setup > **Edit Settings** changes the folders, skip rules, schedule, history,
 host name and monthly checks. **Run Setup Again** moves to other storage or a new password.
 
-### From a terminal
+### Command-line install
 
-The backup is a set of zsh scripts and two launchd jobs. They live under `backup/` in this
-repository and ship inside the app. The installer copies them into place:
+The app bundles the backup scripts and the two launchd jobs. The source is under `backup/` in
+this repository. The installer puts them in place. From a clone, run:
 
 ```sh
-make install                    # or: backup/install.sh
+make install
 ```
+
+`make install` calls `backup/install.sh`, which you can also run directly.
 
 The first run creates `~/.config/backup-monitor/` from the examples in `backup/examples/` and
 stops. Fill in `config` (at least `RESTIC_REPOSITORY` and `RESTIC_HOST`), store the secrets in
-Keychain, and run it again:
+Keychain, and run the installer again. Each `security` command asks for its value:
 
 ```sh
-security add-generic-password -s restic-data-repo -a "$USER" -w     # repository password
-security add-generic-password -s restic-data-b2-id -a "$USER" -w    # B2 key ID
-security add-generic-password -s restic-data-b2-key -a "$USER" -w   # B2 application key
-make install
+# Repository password
+security add-generic-password -s restic-data-repo -a "$USER" -w
+
+# B2 key ID
+security add-generic-password -s restic-data-b2-id -a "$USER" -w
+
+# B2 application key
+security add-generic-password -s restic-data-b2-key -a "$USER" -w
 ```
+
+Then run `make install` again.
 
 Only `s3:` and `b2:` repositories need the two key items. The installer checks the settings
 first and names any key that is wrong.
@@ -134,10 +142,17 @@ file it replaces that it did not install, or that you edited by hand, is kept in
 `~/Library/Application Support/Backup Monitor/replaced/`.
 
 ```sh
-backup/install.sh status        # what is installed and whether it matches this copy
-backup/install.sh --dry-run     # what an install would change, changing nothing
-backup/install.sh --no-first-run   # load the jobs without starting a backup now (the next one is one interval away)
-backup/install.sh uninstall     # unload the jobs, remove scripts and plists (--purge: settings and logs too)
+# what is installed and whether it matches this copy
+backup/install.sh status
+
+# what an install would change, changing nothing
+backup/install.sh --dry-run
+
+# load the jobs without starting a backup now (the next one is one interval away)
+backup/install.sh --no-first-run
+
+# unload the jobs, remove scripts and plists (--purge: settings and logs too)
+backup/install.sh uninstall
 ```
 
 Schedule shows the same status and runs the bundled installer with one click. The repository
@@ -145,7 +160,7 @@ password and storage key stay in Keychain (or `RESTIC_PASSWORD_FILE`, if you set
 settings file holds no secrets. `restic-data` hands them to restic as environment variables for
 each run, and Security reads the B2 key to ask Backblaze what it may do.
 
-## How it fits together
+## Architecture
 
 | Piece | Location |
 |---|---|
@@ -189,12 +204,12 @@ back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable 
 `node_modules` and `.venv` never apply inside `~/Applications` or `~/.vscode/extensions`, where
 apps and extensions carry them as part of the install.
 
-## Operations
+## Usage
 
 Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from the files in
-[Where things live](#where-things-live), so the terminal commands below always agree with it.
+[File locations](#file-locations), so the terminal commands below always agree with it.
 
-### Reading the menu bar icon
+### Menu bar status
 
 | Icon | Meaning |
 |---|---|
@@ -227,7 +242,7 @@ Alerts are local. If the Mac is off or asleep, or the app has quit, nothing tell
 backups stopped, and Security keeps a standing warning about it. For a stronger guarantee, have
 a service outside the Mac, such as Healthchecks.io, expect a ping after each backup.
 
-### What runs on its own
+### Scheduled jobs
 
 | When | What |
 |---|---|
@@ -240,7 +255,7 @@ A run that outlasts its interval makes the next one skip (`SKIP previous run sti
 failed check or restore test is retried the next day, not every hour. Full restic output goes to
 `~/Library/Logs/restic-data/restic-YYYY-MM.log`. Logs older than about six months are deleted.
 
-### Where things live
+### File locations
 
 | What | Where |
 |---|---|
@@ -251,21 +266,32 @@ failed check or restore test is retried the next day, not every hour. Full resti
 | Secrets | Login keychain, under the item names in `config` |
 | Files the installer replaced | `~/Library/Application Support/Backup Monitor/replaced/` |
 
-### Useful commands
+### Commands
 
 `restic-data` is restic pointed at your repository with the secrets supplied, so any restic
 command works through it. Put `~/.local/bin` on your `PATH`, or give the full path.
 
 ```sh
-restic-data-status                  # last success, recent runs, latest snapshots
-restic-data snapshots               # every snapshot
-restic-data check --read-data-subset=1%   # verify part of the repository now
-restic-data-config show             # the settings in effect
-launchctl kickstart "gui/$(id -u)/com.simmeringc.restic-data-backup"   # run a backup now
+# last success, recent runs, latest snapshots
+restic-data-status
+
+# every snapshot
+restic-data snapshots
+
+# verify part of the repository now
+restic-data check --read-data-subset=1%
+
+# the settings in effect
+restic-data-config show
+
+# run a backup now
+launchctl kickstart "gui/$(id -u)/com.simmeringc.restic-data-backup"
+
+# the backup job's state, run count and last exit
 launchctl print "gui/$(id -u)/com.simmeringc.restic-data-backup" | grep -E 'state|runs|last exit'
 ```
 
-### Changing settings
+### Configuration
 
 Use **Schedule > Setup > Edit Settings** for the folders, skip rules, schedule, history, host
 name and monthly checks. It writes only the lines it owns, keeps the rest of the file, and
@@ -284,8 +310,11 @@ same history.
 Pull the new version, then:
 
 ```sh
-make install                    # scripts and jobs: only what changed
-scripts/build-app.sh            # the app
+# scripts and jobs: only what changed
+make install
+
+# the app
+scripts/build-app.sh
 ```
 
 Schedule > Setup shows **Older version** when the installed scripts differ from the ones in the
@@ -294,8 +323,11 @@ app, and **Update** fixes it. A running backup finishes with the script it start
 ### Uninstalling
 
 ```sh
-backup/install.sh uninstall            # unload both jobs, remove the scripts and plists
-backup/install.sh uninstall --purge    # also remove the settings and the logs
+# unload both jobs, remove the scripts and plists
+backup/install.sh uninstall
+
+# also remove the settings and the logs
+backup/install.sh uninstall --purge
 ```
 
 Then delete the app. Neither step touches the repository or your files. The Keychain items stay
@@ -316,11 +348,14 @@ the two key items). To delete the backup itself, remove the repository from the 
 | A backup fails with a quota or cap message | The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day |
 | Restore fails or stops partway | Check the free space on the destination and the provider's download cap, then run the restore again. A retry goes to a new folder and downloads the files again |
 
-## Build
+## Development
 
 ```sh
-scripts/build-app.sh            # build, install to ~/Applications/Backup Monitor.app, launch
-scripts/build-app.sh --no-run   # build and install only
+# build, install to ~/Applications/Backup Monitor.app, launch
+scripts/build-app.sh
+
+# build and install only
+scripts/build-app.sh --no-run
 ```
 
 Requires Xcode (Swift 6) and macOS 15 or later.
@@ -331,8 +366,11 @@ Certificate, type Code Signing), so macOS keeps the app's permissions across reb
 Without it the app is signed ad hoc.
 
 ```sh
-make test                       # swift test, then the installer and script tests (temporary folders only)
-make dmg                        # release app and drag-to-Applications disk image in dist/
+# swift test, then the installer and script tests (temporary folders only)
+make test
+
+# release app and drag-to-Applications disk image in dist/
+make dmg
 ```
 
 `make test` includes a full setup run against a throwaway local restic repository in a
@@ -344,9 +382,11 @@ never its value) still run against your login keychain.
 `make dmg` signs the app ad hoc. [docs/releasing.md](docs/releasing.md) covers opening it on
 another Mac and how to sign with a Developer ID and notarize it.
 
-## Rendering the screens
+### Screenshots
 
-The app renders every screen itself, in light and dark, with no Screen Recording permission. It reads the live repository, so point it at a demo home folder with `CFFIXED_USER_HOME` before you publish the images:
+The app renders every screen itself, in light and dark, with no Screen Recording permission.
+It reads the live repository, so point it at a demo home folder with `CFFIXED_USER_HOME` before
+you publish the images:
 
 ```sh
 "$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
@@ -356,7 +396,7 @@ Add `--setup` to render every setup step instead, with sample answers and nothin
 `--scale-test` to render Storage, Activity and every history range from two years of synthetic
 hourly history, and to time parsing it (`scale-test.txt`).
 
-## Recovering after losing this Mac
+## Disaster recovery
 
 Everything you need is in B2 and your offline copy of the secrets (a password manager). Nothing
 in this repository is secret. Restore the backup first, then reinstall the scripts and jobs.
@@ -395,8 +435,13 @@ key** (key ID and key) and the Backblaze account login.
    (each `security` command asks for the value):
 
    ```sh
-   b2 account authorize                      # master key ID and key
+   # Authorize with the master key ID and key
+   b2 account authorize
+
+   # Create the new key
    b2 key create --bucket <bucket> <new key name> listBuckets,listFiles,readFiles,writeFiles
+
+   # Store the repository password and the new key
    security add-generic-password -s restic-data-repo -a "$USER" -w
    security add-generic-password -s restic-data-b2-id -a "$USER" -w
    security add-generic-password -s restic-data-b2-key -a "$USER" -w
