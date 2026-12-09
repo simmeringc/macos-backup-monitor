@@ -60,7 +60,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             guard entry.isDirectory, rules.skipsSomethingInside(url) else {
                 return BackupTreeNode(id: id, name: entry.name, coverage: base, url: url, isFile: !entry.isDirectory)
             }
-            var node = BackupTreeNode(id: id, name: entry.name, detail: partialDetail(base), coverage: .partial, url: url)
+            var node = BackupTreeNode(id: id, name: entry.name, detail: partialDetail(base, rules.rulesInside(url)), coverage: .partial, url: url)
             node.inherits = base
             return node
         }
@@ -157,8 +157,16 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         return group
     }
 
-    private static func partialDetail(_ base: Coverage) -> String {
-        "Some items inside are skipped" + (base == .waiting ? "; the rest joins the backup with the next run" : "")
+    private static func partialDetail(_ base: Coverage, _ excludes: [String] = []) -> String {
+        let waiting = base == .waiting ? "; the rest joins the backup with the next run" : ""
+        guard !excludes.isEmpty else { return "Some items inside are skipped" + waiting }
+        return "Excludes: " + listExcludes(excludes) + waiting
+    }
+
+    /// At most three rules, then "+N more".
+    static func listExcludes(_ excludes: [String], limit: Int = 3) -> String {
+        let shown = excludes.prefix(limit).joined(separator: ", ")
+        return excludes.count > limit ? "\(shown), +\(excludes.count - limit) more" : shown
     }
 
     /// A hidden item marked by how much of it the config mirror holds: all of it, part of it (a
@@ -262,7 +270,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                     (coverage, detail) = library && mirrored.contains(entry.name)
                         ? (.mirrored, "Skipped by the backup, copied via the config mirror") : (.excluded, reason)
                 } else if entry.isDirectory, rules.skipsSomethingInside(childURL) {
-                    (inherits, coverage, detail) = (coverage, .partial, partialDetail(coverage))
+                    (inherits, coverage, detail) = (coverage, .partial, partialDetail(coverage, rules.rulesInside(childURL)))
                 }
             }
             var child = BackupTreeNode(id: "\(node.id)/\(entry.name)", name: entry.name, detail: detail, coverage: coverage,
@@ -325,7 +333,7 @@ extension BackupTreeNode.Coverage {
         switch self {
         case .backedUp: .green
         case .waiting: .orange
-        case .partial: .purple
+        case .partial: .secondary
         case .mirrored: .blue
         case .notBackedUp, .excluded: .secondary
         case .home: .primary
@@ -345,7 +353,7 @@ extension BackupTreeNode.Coverage {
     /// per row (waiting is explained once, in the header).
     var tag: String? {
         switch self {
-        case .partial: "Partly backed up"
+        case .partial: "Has exclusions"
         case .mirrored: "Via config mirror"
         case .notBackedUp: "Not backed up"
         case .excluded: "Skipped"
@@ -368,6 +376,13 @@ struct CoverageView: View {
     }
     @State private var loaded: [String: [BackupTreeNode]] = [:]
     @State private var loading: Set<String> = []
+    @State private var rules = ExcludeRules(rules: [])
+    @State private var exclusions: [ExclusionGroup] = []
+    @State private var exclusionsCounted = false
+    @State private var exclusionsTruncated = false
+    /// The exclusion block whose rows are highlighted in the tree.
+    @State private var selectedExclusion: Int?
+    @State private var editingSettings = false
 
     private struct Row: Identifiable { let node: BackupTreeNode; let depth: Int; var id: String { node.id } }
 
@@ -392,16 +407,50 @@ struct CoverageView: View {
                     CoverageRow(node: row.node, depth: row.depth,
                                 isExpanded: expanded.contains(row.node.id),
                                 isLoading: loading.contains(row.node.id),
-                                isEmpty: loaded[row.node.id]?.isEmpty == true) { toggle(row.node) }
+                                isEmpty: loaded[row.node.id]?.isEmpty == true,
+                                highlighted: isHighlighted(row.node)) { toggle(row.node) }
                 }
             } header: {
                 CoverageHeader(tree: tree, latest: latest, runningSince: model.isBackingUp ? model.runStartedAt : nil)
                     .textCase(nil)
             }
+            ExclusionsSection(groups: exclusions, counted: exclusionsCounted, truncated: exclusionsTruncated,
+                              selected: $selectedExclusion, edit: { editingSettings = true })
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
         .task(id: latest?.id) { await rebuild() }
+        .task { await loadExclusions() }
+        .sheet(isPresented: $editingSettings, onDismiss: { Task { await rebuild(); await loadExclusions() } }) {
+            SettingsEditor(expandSkipRules: true).environment(model)
+        }
         .navigationTitle("Coverage")
+    }
+
+    /// Rows the selected exclusion block skips, and folders that hold something it skips.
+    private func isHighlighted(_ node: BackupTreeNode) -> Bool {
+        guard let selected = selectedExclusion, let url = node.url else { return false }
+        let path = url.path(percentEncoded: false)
+        if let rule = rules.decidingRule(forPath: path), groupOfRule[rule] == selected { return true }
+        return node.coverage == .partial && rules.ruleIndexesInside(url).contains { groupOfRule[$0] == selected }
+    }
+
+    private var groupOfRule: [Int: Int] {
+        var map: [Int: Int] = [:]
+        for group in exclusions { for index in group.ruleIndexes { map[index] = group.id } }
+        return map
+    }
+
+    private func loadExclusions() async {
+        let loadedRules = await Task.detached { ExcludeRules.load() }.value
+        rules = loadedRules
+        exclusions = loadedRules.groups
+        exclusionsCounted = false
+        let configured = Self.configuredFolders()
+        let roots = configured.contains(".") ? [Paths.home] : configured.map { Paths.home.appending(path: $0) }
+        let result = await Task.detached { ExclusionCounter.count(rules: loadedRules, roots: roots) }.value
+        for index in exclusions.indices { exclusions[index].matches = result.counts[exclusions[index].id] ?? 0 }
+        exclusionsTruncated = result.truncated
+        exclusionsCounted = true
     }
 
     private func toggle(_ node: BackupTreeNode) {
@@ -461,7 +510,7 @@ private struct CoverageHeader: View {
                 HStack(spacing: 8) {
                     chip(.backedUp, tree.count(.backedUp), "backed up")
                     chip(.waiting, tree.count(.waiting), "waiting for first backup")
-                    chip(.partial, tree.count(.partial), "partly backed up")
+                    chip(.partial, tree.count(.partial), "with exclusions")
                     chip(.mirrored, tree.count(.mirrored), "config mirror")
                     chip(.excluded, tree.count(.excluded), "skipped")
                     chip(.notBackedUp, tree.count(.notBackedUp), "not backed up")
@@ -508,6 +557,7 @@ private struct CoverageRow: View {
     let isExpanded: Bool
     let isLoading: Bool
     let isEmpty: Bool
+    var highlighted = false
     let toggle: () -> Void
 
     var body: some View {
@@ -531,15 +581,16 @@ private struct CoverageRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(node.name).foregroundStyle(node.coverage == .notBackedUp || node.coverage == .excluded ? .secondary : .primary)
                 if let detail = node.detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(detail)
                 }
             }
             Spacer(minLength: 12)
             if node.changesFromParent, let tag = node.coverage.tag {
-                Text(tag).font(.caption).foregroundStyle(node.coverage == .partial ? .purple : .secondary)
+                Text(tag).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
+        .background(highlighted ? Color.accentColor.opacity(0.18) : Color.clear, in: .rect(cornerRadius: 4))
         .contentShape(Rectangle())
         .onTapGesture { if node.isExpandable { toggle() } }
         .accessibilityElement(children: .combine)
@@ -559,6 +610,8 @@ struct ExcludeRules: Sendable {
         let negated: Bool
         /// Shown in Coverage for what this rule skips.
         let reason: String
+        /// The pattern as written, with the home folder back as ~ (for the Exclusions list).
+        var pattern = ""
     }
 
     let rules: [Rule]
@@ -586,12 +639,14 @@ struct ExcludeRules: Sendable {
                 continue
             }
             let negated = line.hasPrefix("!")
-            let pattern = String(negated ? line.dropFirst() : line[...])
+            let written = String(negated ? line.dropFirst() : line[...])
+            let pattern = (written
                 .replacingOccurrences(of: "${HOME}", with: home)
-                .replacingOccurrences(of: "$HOME", with: home)
+                .replacingOccurrences(of: "$HOME", with: home))
             let parts = Self.split(pattern)
             guard !parts.isEmpty else { continue }
-            rules.append(Rule(parts: parts, negated: negated, reason: reason.map(Self.sentence) ?? Self.defaultReason))
+            rules.append(Rule(parts: parts, negated: negated, reason: reason.map(Self.sentence) ?? Self.defaultReason,
+                              pattern: written.hasPrefix("$HOME/") ? "~" + written.dropFirst(5) : (written.hasPrefix("${HOME}/") ? "~" + written.dropFirst(7) : written)))
         }
         self.rules = rules
     }
@@ -631,6 +686,27 @@ struct ExcludeRules: Sendable {
             var isDirectory: ObjCBool = false
             FileManager.default.fileExists(atPath: child.path(percentEncoded: false), isDirectory: &isDirectory)
             return reason(for: child, isDirectory: isDirectory.boolValue) != nil
+        }
+    }
+
+    /// The rules (as written, "~" for home) that skip something inside this folder: the same rules
+    /// `skipsSomethingInside` looks at, in file order and without repeats.
+    func rulesInside(_ url: URL) -> [String] {
+        var seen = Set<String>()
+        return ruleIndexesInside(url).compactMap {
+            // The block's plain-words reason, cut at its first comma or parenthesis.
+            let label = ExcludeRules.shortReason(rules[$0].reason)
+            return seen.insert(label).inserted ? label : nil
+        }
+    }
+
+    /// Indexes of the rules that skip something inside this folder (see `skipsSomethingInside`).
+    func ruleIndexesInside(_ url: URL) -> [Int] {
+        let parts = Self.split(url.path(percentEncoded: false))
+        return rules.indices.filter { index in
+            let rule = rules[index]
+            return !rule.negated && rule.parts.first == "/" && !rule.parts.contains("**") && rule.parts.count > parts.count
+                && Self.match(Array(rule.parts.prefix(parts.count)), parts)
         }
     }
 
@@ -678,5 +754,63 @@ struct ExcludeRules: Sendable {
         let firstWord = text.prefix { $0 != " " }
         guard !firstWord.dropFirst().contains(where: \.isUppercase) else { return text }
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+/// The "Exclusions" section under the Coverage tree: every block of the excludes file in plain
+/// words, with how many folders or files it skips. Clicking a block highlights the matching rows.
+private struct ExclusionsSection: View {
+    let groups: [ExclusionGroup]
+    let counted: Bool
+    let truncated: Bool
+    @Binding var selected: Int?
+    let edit: () -> Void
+
+    var body: some View {
+        Section {
+            if groups.isEmpty {
+                Text("No skip rules. Everything in the backed-up folders is backed up.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(groups) { group in
+                    DisclosureGroup {
+                        ForEach(group.patterns, id: \.self) { pattern in
+                            Text(pattern).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    } label: {
+                        HStack {
+                            Text(group.reason)
+                            Spacer(minLength: 12)
+                            Text(countText(group)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { selected = selected == group.id ? nil : group.id }
+                    }
+                    .listRowBackground(selected == group.id ? Color.accentColor.opacity(0.18) : nil)
+                    .accessibilityAddTraits(selected == group.id ? .isSelected : [])
+                }
+            }
+        } header: {
+            HStack {
+                Text("Exclusions")
+                Spacer()
+                if selected != nil {
+                    Button("Clear highlight") { selected = nil }.buttonStyle(.link)
+                }
+                Button("Edit…", action: edit).buttonStyle(.link)
+                    .help("Open Edit Settings at the skip rules")
+            }
+            .textCase(nil)
+        } footer: {
+            if truncated {
+                Text("The home folder is very large, so the counts stopped early and are lower than the real numbers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func countText(_ group: ExclusionGroup) -> String {
+        guard counted, let matches = group.matches else { return "counting…" }
+        return "\(matches) item\(matches == 1 ? "" : "s")"
     }
 }

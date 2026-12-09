@@ -506,8 +506,15 @@ struct FolderFields: View {
     @Binding var answers: SetupAnswers
     let home: URL
     let recommended: String
-    @State private var showRules = false
+    @State private var showRules: Bool
     @State private var pickError: String?
+
+    init(answers: Binding<SetupAnswers>, home: URL, recommended: String, expandSkipRules: Bool = false) {
+        _answers = answers
+        self.home = home
+        self.recommended = recommended
+        _showRules = State(initialValue: expandSkipRules)
+    }
 
     var body: some View {
         Section {

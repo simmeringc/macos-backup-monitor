@@ -13,8 +13,11 @@ struct SettingsEditor: View {
     @State private var failure: String?
     @State private var showProblems = false
     let recommended: String
+    /// Open with the skip rules unfolded (the Exclusions section's "Edit…").
+    let expandSkipRules: Bool
 
-    init() {
+    init(expandSkipRules: Bool = false) {
+        self.expandSkipRules = expandSkipRules
         let config = Paths.config
         let loaded = SetupAnswers.from(config: config,
                                        paths: try? String(contentsOf: Paths.backupPathsFile, encoding: .utf8),
@@ -69,7 +72,7 @@ struct SettingsEditor: View {
                             .symbolRenderingMode(.multicolor).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                FolderFields(answers: $answers, home: Paths.home, recommended: recommended)
+                FolderFields(answers: $answers, home: Paths.home, recommended: recommended, expandSkipRules: expandSkipRules)
                 ScheduleFields(answers: $answers)
                 Section {
                     TextField("Data check", text: $checkSubset, prompt: Text("5%"))

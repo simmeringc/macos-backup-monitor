@@ -1,0 +1,72 @@
+import Foundation
+import Testing
+@testable import BackupMonitor
+
+@Suite struct ExclusionLists {
+    private let text = """
+    # note
+    # Skipped: caches
+    $HOME/Library/Caches
+    $HOME/**/node_modules
+
+    # Skipped: logs
+    $HOME/Library/Logs
+    *.log
+    !$HOME/keep.log
+    """
+
+    @Test func blocksGroupPatternsByReason() {
+        let rules = ExcludeRules(text: text, home: "/Users/alex")
+        let groups = rules.groups
+        #expect(groups.map(\.reason) == ["Caches", "Logs"])
+        #expect(groups[0].patterns == ["~/Library/Caches", "~/**/node_modules"])
+        #expect(groups[1].patterns == ["~/Library/Logs", "*.log"])
+        #expect(rules.rules[0].pattern == "~/Library/Caches")
+    }
+
+    @Test func decidingRuleFollowsLaterNegations() {
+        let rules = ExcludeRules(text: text, home: "/Users/alex")
+        #expect(rules.decidingRule(forPath: "/Users/alex/Library/Logs") != nil)
+        #expect(rules.decidingRule(forPath: "/Users/alex/keep.log") == nil)
+        #expect(rules.decidingRule(forPath: "/Users/alex/Documents") == nil)
+    }
+
+    @Test func excludesListShowsAtMostThreeThenMore() {
+        #expect(BackupTreeNode.listExcludes(["a", "b"]) == "a, b")
+        #expect(BackupTreeNode.listExcludes(["a", "b", "c", "d", "e"]) == "a, b, c, +2 more")
+    }
+
+    @Test func partialLabelIsHasExclusions() {
+        #expect(BackupTreeNode.Coverage.partial.tag == "Has exclusions")
+    }
+
+    @Test func countsItemsEachBlockSkips() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bm-exclusions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        for dir in ["Library/Caches/a", "Library/Logs", "Documents"] { try fm.createDirectory(at: root.appending(path: dir), withIntermediateDirectories: true) }
+        try Data("x".utf8).write(to: root.appending(path: "Documents/app.log"))
+        try Data("x".utf8).write(to: root.appending(path: "keep.log"))
+        let rules = ExcludeRules(text: text.replacingOccurrences(of: "$HOME", with: root.path), home: root.path)
+        let result = ExclusionCounter.count(rules: rules, roots: [root])
+        #expect(result.counts[0] == 1)   // Library/Caches, counted once and not entered
+        #expect(result.counts[1] == 2)   // Library/Logs and Documents/app.log; keep.log is put back
+        #expect(!result.truncated)
+    }
+}
+
+@Suite struct ShortLabels {
+    @Test func shortensPatterns() {
+        #expect(ExcludeRules.shortLabel("~/Library/Logs/*") == "Logs/*")
+        #expect(ExcludeRules.shortLabel("~/Library/Metadata/CoreSpotlight") == "CoreSpotlight")
+        #expect(ExcludeRules.shortLabel("~/Library/Logs/restic-data/current-*.jsonl") == "restic-data/current-*.jsonl")
+    }
+
+    @Test func rowDetailUsesShortLabels() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bm-short-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appending(path: "Library/Logs"), withIntermediateDirectories: true)
+        let rules = ExcludeRules(text: "# Skipped: logs\n$HOME/Library/Logs/*\n$HOME/Library/Metadata/CoreSpotlight\n", home: root.path)
+        #expect(rules.rulesInside(root.appending(path: "Library")) == ["Logs"])
+    }
+}
