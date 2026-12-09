@@ -77,6 +77,16 @@ and Restore writes into a new folder you confirm.
   </tr>
 </table>
 
+## Contents
+
+1. [Features](#features)
+2. [Getting started](#getting-started)
+3. [Architecture](#architecture)
+4. [Usage](#usage)
+5. [Development](#development)
+6. [Disaster recovery](#disaster-recovery)
+7. [Trademarks](#trademarks)
+
 ## Features
 
 - **Menu bar:** A cloud with an upward arrow. A dot means attention: blue is running, orange is warning, yellow is late, red is failing. Files that vanish mid-backup count as a warning, with a note
