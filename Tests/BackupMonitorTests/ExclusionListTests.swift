@@ -136,3 +136,39 @@ import Testing
         #expect(BackupModel.Health.warning.symbol != BackupModel.Health.late.symbol)
     }
 }
+
+@Suite struct RuleChecks {
+    @Test func rowsInsideASkippedFolderAreHighlightedToo() {
+        let skipped: Set<String> = ["/Users/alex/Library/Caches"], holders: Set<String> = ["/Users/alex", "/Users/alex/Library"]
+        #expect(RowHighlight.of(key: "/Users/alex/Library/Caches", skipped: skipped, holders: holders) == .skipped)
+        #expect(RowHighlight.of(key: "/Users/alex/Library/Caches/com.app/x", skipped: skipped, holders: holders) == .skipped)
+        #expect(RowHighlight.of(key: "/Users/alex/Library", skipped: skipped, holders: holders) == .contains)
+        #expect(RowHighlight.of(key: "/Users/alex/Documents", skipped: skipped, holders: holders) == nil)
+        #expect(RowHighlight.of(key: "/Users/alex/Library/CachesOther", skipped: skipped, holders: holders) == nil)
+    }
+
+    @Test func malformedPatternsAreFlaggedLikeResticWouldRefuseThem() {
+        let rules = ExcludeRules(text: "# Skipped: odd\n$HOME/k/[]]\n$HOME/fine/[ab]*\n$HOME/z/[a-\n", home: "/Users/alex")
+        #expect(rules.rules.map(\.invalid) == [true, false, true])
+        #expect(rules.groups[0].invalidPatterns == ["~/k/[]]", "~/z/[a-"])
+    }
+
+    @Test func windowsLineEndingsReadLikeUnixOnes() {
+        let rules = ExcludeRules(text: "# Skipped: logs\r\n$HOME/q/plain\r\n\r\n$HOME/other\r\n", home: "/Users/alex")
+        #expect(rules.rules.count == 2 && rules.rules[0].reason == "Logs" && rules.rules[0].pattern == "~/q/plain")
+        #expect(rules.decidingRule(forPath: "/Users/alex/q/plain") != nil)
+    }
+
+    @Test func aRuleBelowASkippedOrCacheTaggedFolderIsNotListed() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bm-below-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appending(path: "a/b/c"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appending(path: "t/inner"), withIntermediateDirectories: true)
+        try Data("Signature: 8a477f597d28d172789f06886806bc55".utf8).write(to: root.appending(path: "t/CACHEDIR.TAG"))
+        let rules = ExcludeRules(text: "# Skipped: whole\n$HOME/a/b\n$HOME/a/b/c\n\n# Skipped: inner\n$HOME/t/inner\n", home: root.path)
+        // ~/a/b is skipped whole, so the rule for ~/a/b/c hits nothing; ~/t is a cache folder restic never enters.
+        #expect(rules.rulesInside(root.appending(path: "a")) == ["Whole"])
+        #expect(rules.rulesInside(root).sorted() == ["Whole"])
+    }
+}

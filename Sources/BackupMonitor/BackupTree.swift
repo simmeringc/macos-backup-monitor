@@ -387,6 +387,7 @@ struct CoverageView: View {
     /// Per exclusion block: the paths it skips and the folders above them (from the counting walk).
     @State private var highlightSkipped: [Int: Set<String>] = [:]
     @State private var highlightHolders: [Int: Set<String>] = [:]
+    @State private var highlightsIncomplete = false
     @State private var exclusionsTask: Task<Void, Never>?
 
     private struct Row: Identifiable { let node: BackupTreeNode; let depth: Int; var id: String { node.id } }
@@ -413,13 +414,14 @@ struct CoverageView: View {
                                 isExpanded: expanded.contains(row.node.id),
                                 isLoading: loading.contains(row.node.id),
                                 isEmpty: loaded[row.node.id]?.isEmpty == true,
-                                highlighted: isHighlighted(row.node)) { toggle(row.node) }
+                                highlight: highlight(of: row.node)) { toggle(row.node) }
                 }
             } header: {
                 CoverageHeader(tree: tree, latest: latest, runningSince: model.isBackingUp ? model.runStartedAt : nil)
                     .textCase(nil)
             }
-            ExclusionsSection(groups: exclusions, counted: exclusionsCounted, loaded: exclusionsLoaded, truncated: exclusionsTruncated,
+            ExclusionsSection(groups: exclusions, counted: exclusionsCounted, loaded: exclusionsLoaded,
+                              truncated: exclusionsTruncated, highlightsIncomplete: highlightsIncomplete,
                               selected: $selectedExclusion, edit: { editingSettings = true })
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -432,13 +434,19 @@ struct CoverageView: View {
         .navigationTitle("Coverage")
     }
 
-    /// Rows the selected exclusion block skips, and folders above something it skips. Read from the
-    /// sets the counting walk collected, so drawing never touches the disk. A folder marked with
-    /// CACHEDIR.TAG, and everything inside it, is not in the sets.
-    private func isHighlighted(_ node: BackupTreeNode) -> Bool {
-        guard let selected = selectedExclusion, let url = node.url else { return false }
-        let path = ExcludeRules.highlightKey(url.path(percentEncoded: false))
-        return highlightSkipped[selected]?.contains(path) == true || highlightHolders[selected]?.contains(path) == true
+    /// Rows the selected exclusion block skips (or that sit inside a folder it skips), and the
+    /// folders above something it skips. Read from the sets the counting walk collected, so drawing
+    /// never touches the disk. A folder marked with CACHEDIR.TAG, and everything inside it, is not
+    /// in the sets.
+    private func highlight(of node: BackupTreeNode) -> RowHighlight? {
+        guard let selected = selectedExclusion else { return nil }
+        if let children = node.fixedChildren, node.url == nil {
+            // A virtual group (hidden files and folders) holds its children's highlights.
+            return children.contains { highlight(of: $0) != nil } ? .contains : nil
+        }
+        guard let url = node.url else { return nil }
+        return RowHighlight.of(key: ExcludeRules.highlightKey(url.path(percentEncoded: false)),
+                               skipped: highlightSkipped[selected], holders: highlightHolders[selected])
     }
 
     private func loadExclusions() async {
@@ -455,13 +463,15 @@ struct CoverageView: View {
         let loadedGroups = loadedRules.groups
         // The blocks are known as soon as the file is read: show them at once with "counting…".
         if exclusionsLoaded, loadedGroups.map({ [$0.reason] + $0.patterns }) != exclusions.map({ [$0.reason] + $0.patterns }) {
+            // The blocks changed, so the old selection and the sets collected for them no longer fit.
             selectedExclusion = nil
+            highlightSkipped = [:]
+            highlightHolders = [:]
+            highlightsIncomplete = false
         }
         exclusions = loadedGroups
         exclusionsLoaded = true
         exclusionsCounted = false
-        highlightSkipped = [:]
-        highlightHolders = [:]
         let configured = Self.configuredFolders()
         let roots = configured.contains(".") ? [Paths.home] : configured.map { Paths.home.appending(path: $0) }
         // The walk is synchronous and can take seconds on a large home folder: keep it off the main thread,
@@ -477,6 +487,7 @@ struct CoverageView: View {
         exclusionsTruncated = result.truncated
         highlightSkipped = result.skipped
         highlightHolders = result.holders
+        highlightsIncomplete = result.pathsTruncated
         exclusionsCounted = true
     }
 
@@ -584,7 +595,7 @@ private struct CoverageRow: View {
     let isExpanded: Bool
     let isLoading: Bool
     let isEmpty: Bool
-    var highlighted = false
+    var highlight: RowHighlight?
     let toggle: () -> Void
 
     var body: some View {
@@ -617,12 +628,15 @@ private struct CoverageRow: View {
             }
         }
         .padding(.vertical, 2)
-        .background(highlighted ? Color.accentColor.opacity(0.18) : Color.clear, in: .rect(cornerRadius: 4))
+        .background(highlight == .skipped ? Color.accentColor.opacity(0.22) : (highlight == .contains ? Color.accentColor.opacity(0.08) : Color.clear),
+                    in: .rect(cornerRadius: 4))
         .contentShape(Rectangle())
         .onTapGesture { if node.isExpandable { toggle() } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(node.isExpandable ? .isButton : [])
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
+        .accessibilityAddTraits(highlight == .skipped ? .isSelected : [])
+        .accessibilityValue(highlight == .skipped ? "skipped by the selected block"
+                            : (highlight == .contains ? "contains items the selected block skips" : ""))
     }
 }
 
@@ -644,6 +658,8 @@ struct ExcludeRules: Sendable {
         /// "# Skipped:" reason. The Exclusions list groups unlabeled rules by this run.
         var block = 0
         var labeled = false
+        /// restic checks every pattern before it starts and refuses to run with a malformed one.
+        var invalid = false
     }
 
     let rules: [Rule]
@@ -661,8 +677,8 @@ struct ExcludeRules: Sendable {
         var reason: String?
         var block = 0
         var rules: [Rule] = []
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
+        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { reason = nil; block += 1; continue }
             if line.hasPrefix("#") {
                 let comment = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
@@ -680,7 +696,8 @@ struct ExcludeRules: Sendable {
             guard !parts.isEmpty else { continue }
             rules.append(Rule(parts: parts, negated: negated, reason: reason.map(Self.sentence) ?? Self.defaultReason,
                               pattern: written.hasPrefix("$HOME/") ? "~" + written.dropFirst(5) : (written.hasPrefix("${HOME}/") ? "~" + written.dropFirst(7) : written),
-                              block: block, labeled: reason != nil))
+                              block: block, labeled: reason != nil,
+                              invalid: parts.contains { $0 != "/" && GoPathMatch.match(Array($0.utf8)[...], Array($0.utf8)[...]) == nil }))
         }
         self.rules = rules
     }
@@ -753,7 +770,11 @@ struct ExcludeRules: Sendable {
             let child = (path == "/" ? "" : path) + "/" + name
             guard Self.part(part, matches: name) else { return false }
             // restic does not follow a symlink inside the backup, so neither does this check.
-            if !rest.isEmpty, (try? FileManager.default.destinationOfSymbolicLink(atPath: child)) != nil { return false }
+            if !rest.isEmpty {
+                if (try? FileManager.default.destinationOfSymbolicLink(atPath: child)) != nil { return false }
+                // The counter never enters a folder that is skipped whole, so a rule below it hits nothing.
+                if Self.hasCacheTag(child) || decidingRule(forPath: child) != nil { return false }
+            }
             return reaches(child, rest, rule: index)
         }
     }
@@ -789,7 +810,9 @@ struct ExcludeRules: Sendable {
     }
 
     static func match(_ pattern: ArraySlice<String>, _ path: ArraySlice<String>) -> Bool {
-        if pattern.filter({ $0 == "**" }).count > 1 {
+        var doubleStars = 0
+        for part in pattern where part == "**" { doubleStars += 1 }
+        if doubleStars > 1 {
             // restic expands the first ** to at most len(path) - len(pattern) + 1 components (the
             // length still counts the other **). Keep that bound so rare shapes agree with restic.
             let wildcard = pattern.firstIndex(of: "**")!
@@ -872,6 +895,7 @@ private struct ExclusionsSection: View {
     let counted: Bool
     let loaded: Bool
     let truncated: Bool
+    let highlightsIncomplete: Bool
     @Binding var selected: Int?
     let edit: () -> Void
 
@@ -886,7 +910,15 @@ private struct ExclusionsSection: View {
                 ForEach(groups) { group in
                     DisclosureGroup {
                         ForEach(group.patterns, id: \.self) { pattern in
-                            Text(pattern).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            if group.invalidPatterns.contains(pattern) {
+                                Label { Text(pattern).font(.callout.monospaced()).textSelection(.enabled) } icon: {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                }
+                                .help("restic cannot read this pattern and stops with an error")
+                                .accessibilityLabel("\(pattern), a pattern restic cannot read")
+                            } else {
+                                Text(pattern).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
                         }
                     } label: {
                         HStack {
@@ -923,10 +955,20 @@ private struct ExclusionsSection: View {
             }
             .textCase(nil)
         } footer: {
-            if truncated {
-                Text("The home folder is very large, so the counts stopped early and are lower than the real numbers.")
-                    .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                if groups.contains(where: { !$0.invalidPatterns.isEmpty }) {
+                    Label("restic stops on a pattern it cannot read, so a backup fails until it is fixed. Use Edit… to correct the marked patterns.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+                if truncated {
+                    Text("The home folder is very large, so the counts stopped early and are lower than the real numbers.")
+                }
+                if highlightsIncomplete {
+                    Text("Some blocks skip very many items, so their highlight does not show every one.")
+                }
             }
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 

@@ -11,6 +11,8 @@ struct ExclusionGroup: Identifiable, Sendable {
     let ruleIndexes: [Int]
     /// How many folders or files in the backup this block skips; nil while counting.
     var matches: Int?
+    /// Patterns restic cannot read (it refuses to run with them).
+    var invalidPatterns: [String] = []
 }
 
 extension ExcludeRules {
@@ -51,10 +53,11 @@ extension ExcludeRules {
                rule.labeled || previous.block == rule.block {
                 result[last] = ExclusionGroup(id: result[last].id, reason: rule.reason,
                                               patterns: result[last].patterns + [rule.pattern],
-                                              ruleIndexes: result[last].ruleIndexes + [index], matches: nil)
+                                              ruleIndexes: result[last].ruleIndexes + [index], matches: nil,
+                                              invalidPatterns: result[last].invalidPatterns + (rule.invalid ? [rule.pattern] : []))
             } else {
                 result.append(ExclusionGroup(id: result.count, reason: rule.reason, patterns: [rule.pattern],
-                                             ruleIndexes: [index], matches: nil))
+                                             ruleIndexes: [index], matches: nil, invalidPatterns: rule.invalid ? [rule.pattern] : []))
             }
         }
         return result
@@ -84,6 +87,8 @@ enum ExclusionCounter {
         /// from these sets, so a redraw never reads the disk. Kept per block up to `pathLimit`.
         var skipped: [Int: Set<String>] = [:]
         var holders: [Int: Set<String>] = [:]
+        /// Some block skipped more items than `pathLimit`, so its highlight is incomplete.
+        var pathsTruncated = false
     }
 
     static let pathLimit = 20_000
@@ -112,6 +117,7 @@ enum ExclusionCounter {
                 if seen % 512 == 0, Task.isCancelled { return result }
                 if let rule = rules.decidingRule(prepared: prepared, pathParts: pathParts), let group = prepared[rule].group {
                     result.counts[group, default: 0] += 1
+                    if result.skipped[group, default: []].count >= pathLimit { result.pathsTruncated = true }
                     if result.skipped[group, default: []].count < pathLimit {
                         let canonicalPath = ExcludeRules.highlightKey(path)
                         result.skipped[group, default: []].insert(canonicalPath)
@@ -156,5 +162,27 @@ extension ExcludeRules {
         var groupOfRule: [Int: Int] = [:]
         for group in groups { for index in group.ruleIndexes { groupOfRule[index] = group.id } }
         return rules.enumerated().map { PreparedRule(rule: $1, group: groupOfRule[$0]) }
+    }
+}
+
+/// How a Coverage row relates to the selected exclusion block.
+enum RowHighlight: Sendable {
+    /// The block skips this row, or the row sits inside a folder the block skips.
+    case skipped
+    /// The row is a folder above something the block skips.
+    case contains
+
+    /// Looks a row up in the sets the counting walk collected (keys from `ExcludeRules.highlightKey`).
+    static func of(key: String, skipped: Set<String>?, holders: Set<String>?) -> RowHighlight? {
+        if let skipped {
+            var path = key
+            while true {
+                if skipped.contains(path) { return .skipped }
+                let parent = (path as NSString).deletingLastPathComponent
+                if parent == path || parent.count <= 1 { break }
+                path = parent
+            }
+        }
+        return holders?.contains(key) == true ? .contains : nil
     }
 }

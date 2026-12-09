@@ -127,6 +127,17 @@ final class BackupModel {
                     interval: Paths.jobInterval, watchdog: TimeInterval(Paths.config.watchdogHours) * 3600)
     }
 
+    /// Age of the last success past which the icon turns late (yellow) and failing (red).
+    nonisolated static func lateAfter(interval: TimeInterval) -> TimeInterval { 1.5 * interval }
+    nonisolated static func failingAfter(interval: TimeInterval, watchdog: TimeInterval) -> TimeInterval { max(watchdog, 2 * interval) }
+
+    /// "90 minutes", "3 hours": whole hours as hours, anything else in minutes.
+    nonisolated static func span(_ seconds: TimeInterval) -> String {
+        let hours = Int((seconds / 3600).rounded())
+        if seconds.truncatingRemainder(dividingBy: 3600) == 0 { return "\(hours) hour\(hours == 1 ? "" : "s")" }
+        return "\(Int((seconds / 60).rounded())) minutes"
+    }
+
     /// Failing (red) once the watchdog would alert (3 hours by default) or when the last run
     /// failed; late (yellow) after one and a half intervals between backups, even if the last run
     /// also had warnings, so an overdue backup is never hidden; otherwise warning (orange) when the
@@ -138,8 +149,8 @@ final class BackupModel {
         guard let lastSuccess else { return hasRuns ? .failing : .unknown }
         if lastBackupRun?.outcome == .fail { return .failing }
         let age = now.timeIntervalSince(lastSuccess)
-        if age > max(watchdog, 2 * interval) { return .failing }
-        if age > 1.5 * interval { return .late }
+        if age > Self.failingAfter(interval: interval, watchdog: watchdog) { return .failing }
+        if age > Self.lateAfter(interval: interval) { return .late }
         if lastBackupRun?.shownOutcome == .warn { return .warning }   // saved, but files unreadable or vanished
         return .healthy
     }

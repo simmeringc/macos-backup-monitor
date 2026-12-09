@@ -49,16 +49,17 @@ struct OverviewView: View {
     }
 
     private var statusDetail: String {
-        switch model.health {
+        let watchdog = TimeInterval(Paths.config.watchdogHours) * 3600
+        return switch model.health {
         case .running: "Uploading changes to \(Paths.config.place)."
         case .healthy: "Your home folder is backed up to \(Paths.config.place)."
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
             : "The last backup was saved, but some files couldn't be read."
-        case .late: "No backup has finished in over 1.5 hours. The next one should catch up."
+        case .late: "No backup has finished in over \(BackupModel.span(BackupModel.lateAfter(interval: Paths.jobInterval))). The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail
             ? "The last backup failed: \(model.lastBackupRun?.summary ?? "")"
-            : "No successful backup in over 3 hours."
+            : "No successful backup in over \(BackupModel.span(BackupModel.failingAfter(interval: Paths.jobInterval, watchdog: watchdog)))."
         case .unknown: "The backup job hasn't written any results yet."
         }
     }
@@ -152,14 +153,18 @@ struct RunRow: View {
 private struct IconLegend: View {
     let current: BackupModel.Health
 
-    private let entries: [(BackupModel.Health, String, String)] = [
-        (.healthy, "No dot", "Healthy: the last backup succeeded within 90 minutes."),
+    private var entries: [(BackupModel.Health, String, String)] {
+        let late = BackupModel.lateAfter(interval: Paths.jobInterval)
+        let failing = BackupModel.failingAfter(interval: Paths.jobInterval, watchdog: TimeInterval(Paths.config.watchdogHours) * 3600)
+        return [
+        (.healthy, "No dot", "Healthy: the last backup succeeded within \(BackupModel.span(late))."),
         (.running, "Blue dot", "A backup is running right now."),
         (.warning, "Orange triangle", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
-        (.late, "Yellow clock", "Late: the last successful backup was 1.5 to 3 hours ago."),
-        (.failing, "Red dot", "Failing: the last backup failed, or none succeeded in over 3 hours."),
+        (.late, "Yellow clock", "Late: the last successful backup was \(BackupModel.span(late)) to \(BackupModel.span(failing)) ago."),
+        (.failing, "Red dot", "Failing: the last backup failed, or none succeeded in over \(BackupModel.span(failing))."),
         (.unknown, "Gray dot", "No backups recorded yet."),
-    ]
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

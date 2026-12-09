@@ -247,7 +247,7 @@ import Testing
         $HOME/.extra
         $HOME/.claude/sessions
 
-        # Skipped: Claude desktop's VM disk image, rebuilt by the app and churns every run
+        # Skipped: a desktop app's VM disk image, rebuilt by the app and churns every run
         $HOME/Library/Application Support/Claude/vm_bundles
 
         # Skipped: app sandbox folders, mostly temp files and caches; their folder attributes made restic re-upload ~300 MB every hour
@@ -293,7 +293,7 @@ import Testing
         #expect(rules.reason(for: lib.appending(path: "Messages/chat.db"), isDirectory: false) == nil)
         #expect(rules.reason(for: lib.appending(path: "Application Support/App/state.json"), isDirectory: false) == nil)
         // The desktop app's VM disk is skipped as junk; the rest of its app data is kept.
-        let vmDisk = "Claude desktop's VM disk image, rebuilt by the app and churns every run"
+        let vmDisk = "A desktop app's VM disk image, rebuilt by the app and churns every run"
         #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/vm_bundles")) == vmDisk)
         #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/vm_bundles/claudevm.bundle/rootfs.img"), isDirectory: false) == vmDisk)
         #expect(rules.reason(for: lib.appending(path: "Application Support/Claude/config.json"), isDirectory: false) == nil)
