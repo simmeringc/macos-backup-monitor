@@ -384,6 +384,9 @@ struct CoverageView: View {
     @State private var selectedExclusion: Int?
     @State private var editingSettings = false
     @State private var exclusionsLoaded = false
+    /// Per exclusion block: the paths it skips and the folders above them (from the counting walk).
+    @State private var highlightSkipped: [Int: Set<String>] = [:]
+    @State private var highlightHolders: [Int: Set<String>] = [:]
     @State private var exclusionsTask: Task<Void, Never>?
 
     private struct Row: Identifiable { let node: BackupTreeNode; let depth: Int; var id: String { node.id } }
@@ -429,20 +432,13 @@ struct CoverageView: View {
         .navigationTitle("Coverage")
     }
 
-    /// Rows the selected exclusion block skips, and folders that hold something it skips.
+    /// Rows the selected exclusion block skips, and folders above something it skips. Read from the
+    /// sets the counting walk collected, so drawing never touches the disk. A folder marked with
+    /// CACHEDIR.TAG, and everything inside it, is not in the sets.
     private func isHighlighted(_ node: BackupTreeNode) -> Bool {
         guard let selected = selectedExclusion, let url = node.url else { return false }
-        let path = url.path(percentEncoded: false)
-        // A folder marked with CACHEDIR.TAG shows that as its reason, so no block claims it.
-        if node.coverage == .excluded, node.detail == ExcludeRules.cacheReason { return false }
-        if let rule = rules.decidingRule(forPath: path), groupOfRule[rule] == selected { return true }
-        return node.coverage == .partial && rules.ruleIndexesInside(url).contains { groupOfRule[$0] == selected }
-    }
-
-    private var groupOfRule: [Int: Int] {
-        var map: [Int: Int] = [:]
-        for group in exclusions { for index in group.ruleIndexes { map[index] = group.id } }
-        return map
+        let path = ExcludeRules.highlightKey(url.path(percentEncoded: false))
+        return highlightSkipped[selected]?.contains(path) == true || highlightHolders[selected]?.contains(path) == true
     }
 
     private func loadExclusions() async {
@@ -464,6 +460,8 @@ struct CoverageView: View {
         exclusions = loadedGroups
         exclusionsLoaded = true
         exclusionsCounted = false
+        highlightSkipped = [:]
+        highlightHolders = [:]
         let configured = Self.configuredFolders()
         let roots = configured.contains(".") ? [Paths.home] : configured.map { Paths.home.appending(path: $0) }
         // The walk is synchronous and can take seconds on a large home folder: keep it off the main thread,
@@ -477,6 +475,8 @@ struct CoverageView: View {
         guard !Task.isCancelled else { return }
         for index in exclusions.indices { exclusions[index].matches = result.counts[exclusions[index].id] ?? 0 }
         exclusionsTruncated = result.truncated
+        highlightSkipped = result.skipped
+        highlightHolders = result.holders
         exclusionsCounted = true
     }
 
@@ -640,6 +640,10 @@ struct ExcludeRules: Sendable {
         let reason: String
         /// The pattern as written, with the home folder back as ~ (for the Exclusions list).
         var pattern = ""
+        /// Which run of lines (between blank lines) the rule was written in, and whether it had a
+        /// "# Skipped:" reason. The Exclusions list groups unlabeled rules by this run.
+        var block = 0
+        var labeled = false
     }
 
     let rules: [Rule]
@@ -655,10 +659,11 @@ struct ExcludeRules: Sendable {
         var home = home
         if home.count > 1, home.hasSuffix("/") { home.removeLast() }
         var reason: String?
+        var block = 0
         var rules: [Rule] = []
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty { reason = nil; continue }
+            if line.isEmpty { reason = nil; block += 1; continue }
             if line.hasPrefix("#") {
                 let comment = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
                 if comment.hasPrefix("Skipped:") {
@@ -674,7 +679,8 @@ struct ExcludeRules: Sendable {
             let parts = Self.split(pattern)
             guard !parts.isEmpty else { continue }
             rules.append(Rule(parts: parts, negated: negated, reason: reason.map(Self.sentence) ?? Self.defaultReason,
-                              pattern: written.hasPrefix("$HOME/") ? "~" + written.dropFirst(5) : (written.hasPrefix("${HOME}/") ? "~" + written.dropFirst(7) : written)))
+                              pattern: written.hasPrefix("$HOME/") ? "~" + written.dropFirst(5) : (written.hasPrefix("${HOME}/") ? "~" + written.dropFirst(7) : written),
+                              block: block, labeled: reason != nil))
         }
         self.rules = rules
     }
@@ -762,9 +768,17 @@ struct ExcludeRules: Sendable {
 
     // MARK: restic's matcher (internal/filter/filter.go, v0.19)
 
+    /// Path components, cleaned the way Go's `filepath.Clean` does before restic splits a pattern:
+    /// empty and "." components go, and ".." removes the component before it.
     static func split(_ path: String) -> [String] {
-        let parts = path.split(separator: "/").map(String.init).filter { $0 != "." }
-        return path.hasPrefix("/") ? ["/"] + parts : parts
+        let rooted = path.hasPrefix("/")
+        var parts: [String] = []
+        for part in path.split(separator: "/").map(String.init) where part != "." {
+            if part == "..", let last = parts.last, last != ".." { parts.removeLast(); continue }
+            if part == "..", rooted { continue }
+            parts.append(part)
+        }
+        return rooted ? ["/"] + parts : parts
     }
 
     /// restic's `match`: an anchored pattern compares from the root, an unanchored one at any
@@ -833,11 +847,14 @@ struct ExcludeRules: Sendable {
         return matchesFrom(pattern, i + 1, path, j + 1)
     }
 
-    /// One path component against one pattern component. Plain names (most of them) are compared
-    /// directly; only those with glob characters go through fnmatch.
+    /// One path component against one pattern component, the way restic compares them: a name with
+    /// no wildcard character is compared byte for byte, anything else goes through Go's
+    /// `filepath.Match` (see GoPathMatch).
     @inline(__always) static func part(_ pattern: String, matches name: String) -> Bool {
-        if !pattern.utf8.contains(where: { $0 == 42 || $0 == 63 || $0 == 91 || $0 == 92 }) { return pattern.utf8.elementsEqual(name.utf8) }
-        return fnmatch(pattern, name, 0) == 0
+        if !pattern.utf8.contains(where: { $0 == 42 || $0 == 63 || $0 == 91 || $0 == 92 || $0 == 93 }) {
+            return pattern.utf8.elementsEqual(name.utf8)
+        }
+        return GoPathMatch.matches(pattern, name)
     }
 
     /// "cache, rebuilt automatically" -> "Cache, rebuilt automatically"; "macOS data" stays as is.

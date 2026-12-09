@@ -89,7 +89,7 @@ and Restore writes into a new folder you confirm.
 
 ## Features
 
-- **Menu bar:** A cloud with an upward arrow. A dot means attention: blue is running, orange is warning, yellow is late, red is failing. Files that vanish mid-backup count as a warning, with a note
+- **Menu bar:** A cloud with an upward arrow. A mark means attention: a blue dot is running, an orange triangle is warning, a yellow dot with clock hands is late, a red dot is failing. The shapes differ so the states do not depend on color alone. Files that vanish mid-backup count as a warning, with a note
 - **Overview:** Health, live upload progress, last and next backup, cleanup and integrity check
 - **Activity:** Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts, restores. Filter by today, 7 days, 30 days or all time
 - **Snapshots:** Every snapshot, and the files that changed since the one before
@@ -233,13 +233,13 @@ Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from 
 |---|---|
 | No dot | Healthy: last backup succeeded |
 | Blue dot | Backup running |
-| Orange dot | Warning |
-| Yellow dot | Late |
+| Orange triangle | Warning |
+| Yellow clock | Late |
 | Red dot | Failing |
 | Gray dot | No backups yet |
 
-Every state shows the cloud. A warning means the last backup was saved but some files could not
-be read, or vanished while being read. Late means no backup has finished in one and a half
+Every state shows the cloud. A warning (orange triangle) means the last backup was saved but some files could not
+be read, or vanished while being read. Late (yellow clock) means no backup has finished in one and a half
 intervals, 90 minutes by default. Failing means the last backup failed, or none has succeeded in
 the longer of the watchdog limit and two intervals.
 
@@ -360,7 +360,7 @@ the two key items). To delete the backup itself, remove the repository from the 
 - **`WARN ... operation not permitted` or `Backup incomplete`:** restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`)
 - **`SKIP previous run still going` for many hours:** A run is stuck or a lock is held. Look for a restic process. If there is none, run `restic-data unlock` and kick the job
 - **`repository is already locked`:** Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through
-- **The icon is yellow (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
+- **The icon has a yellow clock (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
 - **Schedule says Older version, Missing or Not loaded:** Click Update or Repair, or run `backup/install.sh`
 - **No alerts arrive:** Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission
 - **A backup fails with a quota or cap message:** The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day

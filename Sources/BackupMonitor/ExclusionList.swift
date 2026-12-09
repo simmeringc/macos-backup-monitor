@@ -21,6 +21,13 @@ extension ExcludeRules {
         return path
     }
 
+    /// A path as the highlight sets store it: in the /private form, with no trailing slash (the
+    /// file enumerator adds one to folders).
+    static func highlightKey(_ path: String) -> String {
+        let canonical = canonical(path)
+        return canonical.count > 1 && canonical.hasSuffix("/") ? String(canonical.dropLast()) : canonical
+    }
+
     /// "logs, rebuilt automatically" -> "logs"; "Tool output (a cache ...)" -> "Tool output".
     static func shortReason(_ reason: String) -> String {
         let cut = reason.prefix { $0 != "," && $0 != "(" && $0 != ";" }
@@ -32,12 +39,16 @@ extension ExcludeRules {
         return parts
     }
 
-    /// The blocks of the excludes file, in order. A later "!" line that puts something back is
-    /// left out: it is not a reason to skip.
+    /// The blocks of the excludes file, in order. Rules with the same "# Skipped:" reason, next to
+    /// each other, are one block; rules without a reason are grouped by the blank lines around them,
+    /// as written. A later "!" line that puts something back is left out: it is not a reason to skip.
     var groups: [ExclusionGroup] {
         var result: [ExclusionGroup] = []
+        var lastRule: Rule?
         for (index, rule) in rules.enumerated() where !rule.negated {
-            if let last = result.indices.last, result[last].reason == rule.reason {
+            defer { lastRule = rule }
+            if let last = result.indices.last, let previous = lastRule, result[last].reason == rule.reason,
+               rule.labeled || previous.block == rule.block {
                 result[last] = ExclusionGroup(id: result[last].id, reason: rule.reason,
                                               patterns: result[last].patterns + [rule.pattern],
                                               ruleIndexes: result[last].ruleIndexes + [index], matches: nil)
@@ -69,7 +80,13 @@ enum ExclusionCounter {
     struct Result: Sendable {
         var counts: [Int: Int] = [:]
         var truncated = false
+        /// For each block: the paths it skips, and the folders above them. Coverage highlights rows
+        /// from these sets, so a redraw never reads the disk. Kept per block up to `pathLimit`.
+        var skipped: [Int: Set<String>] = [:]
+        var holders: [Int: Set<String>] = [:]
     }
+
+    static let pathLimit = 20_000
 
     static func count(rules: ExcludeRules, roots: [URL], limit: Int = 400_000) -> Result {
         var result = Result()
@@ -95,6 +112,14 @@ enum ExclusionCounter {
                 if seen % 512 == 0, Task.isCancelled { return result }
                 if let rule = rules.decidingRule(prepared: prepared, pathParts: pathParts), let group = prepared[rule].group {
                     result.counts[group, default: 0] += 1
+                    if result.skipped[group, default: []].count < pathLimit {
+                        let canonicalPath = ExcludeRules.highlightKey(path)
+                        result.skipped[group, default: []].insert(canonicalPath)
+                        var parent = (canonicalPath as NSString).deletingLastPathComponent
+                        while parent.count > 1, result.holders[group, default: []].insert(parent).inserted {
+                            parent = (parent as NSString).deletingLastPathComponent
+                        }
+                    }
                     if isDirectory { walker.skipDescendants() }
                 }
             }

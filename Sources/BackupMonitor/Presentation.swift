@@ -12,12 +12,13 @@ extension BackupModel.Health {
         }
     }
 
-    /// One SF Symbol family for the menu bar so the state reads at a glance.
+    /// One SF Symbol per state, with its own shape so no two states rely on color alone.
     var symbol: String {
         switch self {
         case .healthy: "checkmark.icloud"
         case .running: "arrow.clockwise.icloud"
-        case .warning, .late: "exclamationmark.icloud"
+        case .warning: "exclamationmark.icloud"
+        case .late: "clock.badge.exclamationmark"
         case .failing: "xmark.icloud"
         case .unknown: "icloud.slash"
         }

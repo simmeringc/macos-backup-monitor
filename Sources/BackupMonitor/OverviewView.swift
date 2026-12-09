@@ -154,11 +154,11 @@ private struct IconLegend: View {
 
     private let entries: [(BackupModel.Health, String, String)] = [
         (.healthy, "No dot", "Healthy: the last backup succeeded within 90 minutes."),
-        (.running, "Blue", "A backup is running right now."),
-        (.warning, "Orange", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
-        (.late, "Yellow", "Late: the last successful backup was 1.5 to 3 hours ago."),
-        (.failing, "Red", "Failing: the last backup failed, or none succeeded in over 3 hours."),
-        (.unknown, "Gray", "No backups recorded yet."),
+        (.running, "Blue dot", "A backup is running right now."),
+        (.warning, "Orange triangle", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
+        (.late, "Yellow clock", "Late: the last successful backup was 1.5 to 3 hours ago."),
+        (.failing, "Red dot", "Failing: the last backup failed, or none succeeded in over 3 hours."),
+        (.unknown, "Gray dot", "No backups recorded yet."),
     ]
 
     var body: some View {
@@ -172,7 +172,7 @@ private struct IconLegend: View {
                             .renderingMode(entry.0 == .healthy ? .template : .original)
                             .foregroundStyle(.primary)
                             .frame(width: 24)
-                        Text(entry.1).font(.callout.weight(.medium)).frame(width: 64, alignment: .leading)
+                        Text(entry.1).font(.callout.weight(.medium)).frame(width: 104, alignment: .leading)
                         Text(entry.2).font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         if entry.0 == current {

@@ -1,7 +1,9 @@
 import AppKit
 
-/// The menu bar icon: a cloud with an upward arrow, plus a colored dot when something needs attention.
+/// The menu bar icon: a cloud with an upward arrow, plus a colored mark when something needs attention.
 /// Healthy is a plain template image, so macOS tints it exactly like other menu bar icons.
+/// The mark is a dot, except for two states that must not rely on color alone: a warning is an
+/// orange triangle and late is a yellow dot with clock hands, so orange and yellow cannot be mixed up.
 @MainActor
 enum MenuBarIcon {
     static let mask: NSImage? = Bundle.main.url(forResource: "MenuBarCloud", withExtension: "pdf")
@@ -11,9 +13,19 @@ enum MenuBarIcon {
 
     static func image(for health: BackupModel.Health) -> NSImage {
         if let cached = cache[health] { return cached }
-        let image = render(dot: dotColor(health))
+        let image = render(dot: dotColor(health), shape: shape(health))
         cache[health] = image
         return image
+    }
+
+    private enum Shape { case dot, triangle, clock }
+
+    private static func shape(_ health: BackupModel.Health) -> Shape {
+        switch health {
+        case .warning: .triangle
+        case .late: .clock
+        default: .dot
+        }
     }
 
     private static func dotColor(_ health: BackupModel.Health) -> NSColor? {
@@ -27,14 +39,16 @@ enum MenuBarIcon {
         }
     }
 
-    private static func render(dot: NSColor?) -> NSImage {
+    private static func render(dot: NSColor?, shape: Shape) -> NSImage {
         // The glyph is an 18 x 18 pt vector with its own padding, like other menu bar icons. When a
-        // dot is shown, the icon grows to the right by the dot's overhang.
+        // mark is shown, the icon grows to the right by the mark's overhang.
         let height: CGFloat = 18
         let aspect = mask.map { $0.size.width / $0.size.height } ?? 1
         let glyphWidth = (height * aspect).rounded(.up)
-        let dotRadius: CGFloat = 3.25, ring: CGFloat = 1.25
-        let size = NSSize(width: glyphWidth + (dot == nil ? 0 : dotRadius), height: height)
+        let ring: CGFloat = 1.25
+        // Half the mark's width: a plain dot is 3.25 pt, the clock dot is a little larger to hold its hands.
+        let radius: CGFloat = shape == .dot ? 3.25 : 3.75
+        let size = NSSize(width: glyphWidth + (dot == nil ? 0 : radius), height: height)
         let image = NSImage(size: size, flipped: false) { _ in
             let glyph = NSRect(x: 0, y: 0, width: glyphWidth, height: height)
             if let mask {
@@ -48,18 +62,55 @@ enum MenuBarIcon {
                 glyph.fill(using: .sourceAtop)
             }
             if let dot {
-                let center = NSPoint(x: size.width - dotRadius, y: dotRadius + 0.5)
-                // Knock a clear ring out of the glyph so the dot stays legible.
+                let center = NSPoint(x: size.width - radius, y: radius + 0.5)
+                let outline = markPath(shape, center: center, radius: radius)
+                // Knock a clear ring out of the glyph so the mark stays legible.
                 NSGraphicsContext.current?.compositingOperation = .clear
-                let outer = dotRadius + ring
-                NSBezierPath(ovalIn: NSRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)).fill()
+                let ringPath = outline.copy() as! NSBezierPath
+                ringPath.lineWidth = ring * 2
+                ringPath.lineJoinStyle = .round
+                ringPath.stroke()
+                ringPath.fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
                 dot.setFill()
-                NSBezierPath(ovalIn: NSRect(x: center.x - dotRadius, y: center.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)).fill()
+                dot.setStroke()
+                outline.fill()
+                if shape == .triangle { outline.stroke() }   // rounds the corners
+                if shape == .clock {
+                    // Clock hands: minute hand up, hour hand right.
+                    let hands = NSBezierPath()
+                    hands.move(to: NSPoint(x: center.x, y: center.y + 2.3))
+                    hands.line(to: center)
+                    hands.line(to: NSPoint(x: center.x + 1.7, y: center.y))
+                    hands.lineWidth = 1
+                    hands.lineCapStyle = .round
+                    hands.lineJoinStyle = .round
+                    NSColor(white: 0.1, alpha: 1).setStroke()
+                    hands.stroke()
+                }
             }
             return true
         }
         image.isTemplate = (dot == nil)
         return image
+    }
+
+    /// The outline of the mark: a circle, or an upward triangle with softened corners.
+    private static func markPath(_ shape: Shape, center: NSPoint, radius: CGFloat) -> NSBezierPath {
+        switch shape {
+        case .dot, .clock:
+            return NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        case .triangle:
+            // Inset by half the corner-rounding stroke so the tip and corners stay inside the icon.
+            let r = radius - 0.5
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: center.x, y: center.y + r))
+            path.line(to: NSPoint(x: center.x + r * 0.866, y: center.y - r * 0.5))
+            path.line(to: NSPoint(x: center.x - r * 0.866, y: center.y - r * 0.5))
+            path.close()
+            path.lineWidth = 1
+            path.lineJoinStyle = .round
+            return path
+        }
     }
 }

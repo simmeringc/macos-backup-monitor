@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Testing
 @testable import BackupMonitor
 
@@ -55,8 +56,8 @@ import Testing
     }
 }
 
-@Suite struct ShortLabels {
-    @Test func rowDetailUsesShortLabels() throws {
+@Suite struct SubLines {
+    @Test func subLineListsOnlyBlocksWhoseTargetsExistOnDisk() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "bm-short-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root.appending(path: "Library/Logs"), withIntermediateDirectories: true)
@@ -88,5 +89,50 @@ import Testing
         // ~/b/x exists, so ~/b has exclusions; ~/a does not, even though the pattern ~/ */x matches there.
         #expect(rules.rulesInside(root.appending(path: "b")) == ["Sibling"])
         #expect(rules.rulesInside(root.appending(path: "a")).isEmpty)
+    }
+}
+
+@Suite struct BlockGrouping {
+    @Test func unlabeledRulesAreGroupedByBlankLines() {
+        let text = "$HOME/a\n$HOME/b\n\n$HOME/c\n\n# Skipped: logs\n$HOME/d\n\n# Skipped: logs\n$HOME/e\n"
+        let groups = ExcludeRules(text: text, home: "/Users/alex").groups
+        #expect(groups.map(\.patterns) == [["~/a", "~/b"], ["~/c"], ["~/d", "~/e"]])
+        #expect(groups.map(\.reason) == ["Listed in the excludes file", "Listed in the excludes file", "Logs"])
+    }
+}
+
+@Suite struct HighlightSets {
+    @Test func collectsSkippedPathsAndTheFoldersAboveThem() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bm-hl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appending(path: "proj/node_modules/x"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appending(path: "tagged/node_modules"), withIntermediateDirectories: true)
+        try Data("Signature: 8a477f597d28d172789f06886806bc55".utf8).write(to: root.appending(path: "tagged/CACHEDIR.TAG"))
+        let rules = ExcludeRules(text: "# Skipped: tool output\n$HOME/**/node_modules\n", home: root.path)
+        let result = ExclusionCounter.count(rules: rules, roots: [root])
+        let skipped = ExcludeRules.canonical(root.appending(path: "proj/node_modules").path(percentEncoded: false))
+        #expect(result.skipped[0] == [skipped], "got \(String(describing: result.skipped[0])) want \(skipped)")
+        #expect(result.holders[0]?.contains(ExcludeRules.canonical(root.appending(path: "proj").path(percentEncoded: false))) == true)
+        // A folder marked with CACHEDIR.TAG is skipped whole, so nothing inside it is highlighted.
+        #expect(result.skipped[0]?.contains { $0.contains("/tagged/") } == false)
+        #expect(result.holders[0]?.contains { $0.hasSuffix("/tagged") } == false)
+    }
+}
+
+@Suite struct IconShapes {
+    /// The icon's transparency map: what is drawn, whatever its color.
+    @MainActor private func silhouette(_ health: BackupModel.Health) throws -> [Bool] {
+        let image = MenuBarIcon.image(for: health)
+        let rep = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        return (0..<rep.pixelsHigh).flatMap { y in (0..<rep.pixelsWide).map { x in (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 } }
+    }
+
+    @MainActor @Test func lateAndWarningDifferInShapeNotOnlyColor() throws {
+        let warning = try silhouette(.warning), late = try silhouette(.late), failing = try silhouette(.failing)
+        #expect(MenuBarIcon.image(for: .warning).size != MenuBarIcon.image(for: .late).size || warning != late)
+        // A plain dot and the late clock dot are not the same shape either.
+        #expect(failing != late)
+        #expect(BackupModel.Health.warning.symbol != BackupModel.Health.late.symbol)
     }
 }

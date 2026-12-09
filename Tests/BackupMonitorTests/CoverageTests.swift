@@ -18,29 +18,29 @@ import Testing
 
         private func populate() throws {
             for folder in ["data", "Documents", "Library/Fonts", "Library/Caches", ".config/fish", ".config/btop/themes",
-                           ".claude/sessions", ".claude/projects/p1/memory", ".claude/projects/p2", ".hermit", ".empty/inner", ".notes"] {
+                           ".claude/sessions", ".claude/projects/p1/memory", ".claude/projects/p2", ".extra", ".empty/inner", ".notes"] {
                 try FileManager.default.createDirectory(at: home.appending(path: folder), withIntermediateDirectories: true)
             }
             for file in [".zshrc", ".gitconfig-local", ".DS_Store", ".config/fish/config.fish", ".claude/CLAUDE.md",
                          ".claude/settings.json", ".claude/sessions/a.jsonl", ".claude/projects/p1/memory/m.md",
-                         ".claude/projects/p1/t.jsonl", ".claude/projects/p2/t.jsonl", ".hermit/x.json"] {
+                         ".claude/projects/p1/t.jsonl", ".claude/projects/p2/t.jsonl", ".extra/x.json"] {
                 try Data("x".utf8).write(to: home.appending(path: file))
             }
             try Self.makeSocket(at: home.appending(path: ".app.sock").path(percentEncoded: false))
             // What restic-data-configs copied: top-level names lose their dot, names below keep it.
             // A leftover dotted copy (the old layout) and a bot's folder must not count.
-            for folder in ["config/fish", "claude/projects/p1/memory", ".hermit", "hermit-bot/skills"] {
+            for folder in ["config/fish", "claude/projects/p1/memory", ".extra", "example-bot/skills"] {
                 try FileManager.default.createDirectory(at: mirror.appending(path: folder), withIntermediateDirectories: true)
             }
             for file in ["zshrc", "config/fish/config.fish", "claude/CLAUDE.md", "claude/settings.json", "claude/projects/p1/memory/m.md",
-                         ".hermit/x.json", "hermit-bot/skills/s.md"] {
+                         ".extra/x.json", "example-bot/skills/s.md"] {
                 try Data("x".utf8).write(to: mirror.appending(path: file))
             }
             try Data("x".utf8).write(to: base.appending(path: "Brewfile"))
         }
 
         /// Library plus one MIRROR_KEEP name another tool writes into the mirror.
-        static let reserved: Set<String> = ["library", "hermit-bot"]
+        static let reserved: Set<String> = ["library", "example-bot"]
 
         func remove() { try? FileManager.default.removeItem(at: base) }
 
@@ -85,7 +85,7 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.remove() }
         let hidden = try child(fixture.tree(), "Hidden files and folders")
-        #expect(hidden.fixedChildren?.map(\.name) == [".claude", ".config", ".empty", ".hermit", ".notes", ".gitconfig-local", ".zshrc", "Brewfile"])
+        #expect(hidden.fixedChildren?.map(\.name) == [".claude", ".config", ".empty", ".extra", ".notes", ".gitconfig-local", ".zshrc", "Brewfile"])
         #expect(hidden.coverage == .partial)
         #expect(hidden.detail == "3 copied by the config mirror each hour (1 in part), 1 backed up directly, 3 not backed up")
         #expect(hidden.fixedChildren?.allSatisfy(\.changesFromParent) == true)
@@ -103,8 +103,8 @@ import Testing
         let claude = try child(hidden, ".claude")
         #expect(claude.coverage == .partial)
         #expect(claude.detail == "Copied: projects, CLAUDE.md, settings.json; 1 other item not backed up; 1 folder only in part")
-        let hermit = try child(hidden, ".hermit")
-        #expect(hermit.coverage == .notBackedUp && hermit.detail == nil && hermit.mirrorURL == nil)
+        let extraFolder = try child(hidden, ".extra")
+        #expect(extraFolder.coverage == .notBackedUp && extraFolder.detail == nil && extraFolder.mirrorURL == nil)
         #expect(try child(hidden, ".empty").detail == "Empty: nothing to copy")
         // A hidden folder in the backup's own folder list follows the snapshot instead.
         #expect(try child(hidden, ".notes").coverage == .waiting)
@@ -155,10 +155,10 @@ import Testing
         // A dangling link the mirror copied, and a link to a folder it did not.
         try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
         try fm.createSymbolicLink(atPath: fixture.mirror.appending(path: "gone").path(percentEncoded: false), withDestinationPath: "/nonexistent")
-        try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".hermit-link").path(percentEncoded: false),
-                                  withDestinationPath: fixture.home.appending(path: ".hermit").path(percentEncoded: false))
+        try fm.createSymbolicLink(atPath: fixture.home.appending(path: ".extra-link").path(percentEncoded: false),
+                                  withDestinationPath: fixture.home.appending(path: ".extra").path(percentEncoded: false))
         let hidden = try child(fixture.tree(), "Hidden files and folders")
-        let gone = try child(hidden, ".gone"), link = try child(hidden, ".hermit-link")
+        let gone = try child(hidden, ".gone"), link = try child(hidden, ".extra-link")
         #expect(gone.coverage == .mirrored && gone.isFile)
         #expect(link.coverage == .notBackedUp && link.isFile && !link.isExpandable)
     }
@@ -196,18 +196,18 @@ import Testing
     @Test func reservedMirrorNamesAreNeverACopy() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        try FileManager.default.createDirectory(at: fixture.home.appending(path: ".hermit-bot/skills"), withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: fixture.home.appending(path: ".hermit-bot/skills/s.md"))
+        try FileManager.default.createDirectory(at: fixture.home.appending(path: ".example-bot/skills"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.home.appending(path: ".example-bot/skills/s.md"))
         let hidden = try child(fixture.tree(), "Hidden files and folders")
-        let hermitBot = try child(hidden, ".hermit-bot")
-        #expect(hermitBot.coverage == .notBackedUp && hermitBot.mirrorURL == nil)
+        let exampleBot = try child(hidden, ".example-bot")
+        #expect(exampleBot.coverage == .notBackedUp && exampleBot.mirrorURL == nil)
     }
 
     @Test func foldersOutsideTheMirrorStayNotBackedUp() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let hermit = try child(try child(fixture.tree(), "Hidden files and folders"), ".hermit")
-        let inside = BackupTreeNode.loadChildren(of: hermit)
+        let extraFolder = try child(try child(fixture.tree(), "Hidden files and folders"), ".extra")
+        let inside = BackupTreeNode.loadChildren(of: extraFolder)
         #expect(inside.map(\.name) == ["x.json"])
         #expect(inside.allSatisfy { $0.coverage == .notBackedUp && !$0.changesFromParent })
     }
@@ -244,7 +244,7 @@ import Testing
         !$HOME/Library/Logs/restic-data
 
         # Skipped: downloads
-        $HOME/.hermit
+        $HOME/.extra
         $HOME/.claude/sessions
 
         # Skipped: Claude desktop's VM disk image, rebuilt by the app and churns every run
@@ -322,7 +322,7 @@ import Testing
         let hidden = try child(tree, "Hidden files and folders")
         #expect(hidden.coverage == .partial)
         #expect(hidden.detail == "6 backed up directly (1 in part), 1 skipped")
-        #expect(try child(hidden, ".hermit").coverage == .excluded && child(hidden, ".hermit").detail == "Downloads")
+        #expect(try child(hidden, ".extra").coverage == .excluded && child(hidden, ".extra").detail == "Downloads")
         #expect(try child(hidden, ".zshrc").coverage == .backedUp && child(hidden, ".zshrc").mirrorURL == nil)
         #expect(try child(hidden, ".gitconfig-local").coverage == .backedUp)   // the mirror never copied it
         #expect(try child(hidden, "Brewfile").coverage == .mirrored)
