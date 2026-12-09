@@ -59,6 +59,30 @@ out=$(inst install --dry-run 2>&1)
 inst status >/dev/null && fail "status should report the missing script" || true
 ok "dry run changes nothing; status reports a missing script"
 
+inst install >/dev/null
+BPLIST=$STAGE$HOME/Library/LaunchAgents/com.simmeringc.restic-data-backup.plist
+[[ $(/usr/libexec/PlistBuddy -c 'Print :StartInterval' "$BPLIST") == 3600 ]] || fail "the backup should run hourly by default"
+print 'BACKUP_INTERVAL_MINUTES="30"' >> "$CONF/config"
+report=$(inst status --porcelain || true)
+[[ $report == *$'plist	com.simmeringc.restic-data-backup.plist	outdated'* ]] || fail "a new schedule should leave the plist outdated: $report"
+inst install >/dev/null
+[[ $(/usr/libexec/PlistBuddy -c 'Print :StartInterval' "$BPLIST") == 1800 ]] || fail "the plist did not take the new schedule"
+ok "the schedule in the settings goes into the backup job"
+
+for bad in 'BACKUP_INTERVAL_MINUTES="2"' 'KEEP_DAILY="ninety"' 'WATCHDOG_HOURS="0"' 'RESTIC_HOST="my mac"'; do
+  cp "$CONF/config" "$STAGE/config.good"
+  print -r -- "$bad" >> "$CONF/config"
+  set +e; out=$(inst install 2>&1); rc=$?; set -e
+  cp "$STAGE/config.good" "$CONF/config"
+  (( rc != 0 )) && [[ $out == *"error: ${bad%%=*}"* ]] || fail "$bad was accepted: $out"
+done
+ok "bad settings are refused with the key that is wrong"
+
+sed -i '' -e 's|^RESTIC_REPOSITORY=.*|RESTIC_REPOSITORY="/Volumes/Backup/restic"|' "$CONF/config"
+out=$(inst install 2>&1) || fail "a local repository was refused: $out"
+[[ $(BACKUP_MONITOR_CONFIG_DIR=$CONF "$STAGE$HOME/.local/bin/restic-data-config") != *"Storage key"* ]] || fail "a local repository should need no storage key"
+ok "a local repository installs without a storage key"
+
 inst uninstall >/dev/null
 [[ -z $(ls "$STAGE$HOME/.local/bin" 2>/dev/null) && ! -e $STAGE$HOME/Library/LaunchAgents/com.simmeringc.restic-data-backup.plist ]] || fail "uninstall left files"
 [[ -f $CONF/config ]] || fail "uninstall removed the settings"

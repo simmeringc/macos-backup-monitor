@@ -4,7 +4,7 @@
 <dict>
   <key>Label</key><string>com.simmeringc.restic-data-backup</string>
   <key>ProgramArguments</key><array><string>@BIN_DIR@/restic-data-backup</string></array>
-  <key>StartInterval</key><integer>3600</integer>
+  <key>StartInterval</key><integer>@START_INTERVAL@</integer>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
   <key>LowPriorityIO</key><true/>

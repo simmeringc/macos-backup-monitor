@@ -8,7 +8,8 @@ struct BackupScript: Identifiable, Sendable {
     /// Relative to home, e.g. ".local/bin/restic-data-backup".
     let relativePath: String
     let summary: String
-    /// When it runs inside its job: launchd starts the job hourly; the backup script itself runs
+    /// When it runs inside its job: launchd starts the backup job on the schedule in the settings
+    /// (hourly by default) and the watchdog hourly; the backup script itself runs
     /// the daily and monthly tasks on the first run that finds them due.
     let cadence: String
     /// The status.log event this file's work records, used for "Last activity".
@@ -25,7 +26,7 @@ struct BackupScript: Identifiable, Sendable {
 
     private static func setting(_ name: String, _ summary: String) -> BackupScript {
         BackupScript(name: name, relativePath: ".config/backup-monitor/\(name)", summary: summary,
-                     cadence: "Read every hour", activity: { _ in false })
+                     cadence: "Read by every run", activity: { _ in false })
     }
 
     private static func plist(_ label: String, _ cadence: String, _ summary: String) -> BackupScript {
@@ -34,7 +35,7 @@ struct BackupScript: Identifiable, Sendable {
     }
 
     static let wrapper = script("restic-data", "Every restic call",
-        "Runs restic against the repository in the settings. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
+        "Runs restic against the repository in the settings. Reads the backup password and storage key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
     static let loader = script("restic-data-config", "Every script",
         "Loads the settings for every other script. Run it in a terminal to print the settings in effect; it never prints a secret.")
     static let settings = setting("config", "The settings: repository, host name, restic, Keychain item names, retention, the monthly checks, the watchdog limit and the config mirror. Read by every script and by this app.")
@@ -42,15 +43,15 @@ struct BackupScript: Identifiable, Sendable {
         "Records an alert in status.log and shows it as a Backup Monitor notification, or a plain macOS notification if the app is missing.",
         activity: { $0.kind == .alert })
 
-    /// The hourly job, in the order it runs things.
-    static let backupJob: [BackupScript] = [
-        plist(Paths.backupJob, "Every hour", "Tells launchd to run restic-data-backup every hour and at login."),
-        script("restic-data-backup", "Every hour",
+    /// The backup job, in the order it runs things.
+    static var backupJob: [BackupScript] { [
+        plist(Paths.backupJob, Paths.config.schedule.capitalizedFirst, "Tells launchd to run restic-data-backup \(Paths.config.schedule) and at login."),
+        script("restic-data-backup", Paths.config.schedule.capitalizedFirst,
                "Mirrors config files (when the config mirror is on) and backs up the folders in backup-paths (or the whole home folder), skipping what the excludes file lists. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the data check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
         setting("backup-paths", "The folders the backup includes, one per line; \".\" is the whole home folder. Coverage reads it too."),
         setting("excludes", "What the backup skips, in restic's pattern format, each block headed by the reason Coverage shows. Folders marked with CACHEDIR.TAG by their build tool are skipped as well."),
-        script("restic-data-configs", "Every hour",
+        script("restic-data-configs", Paths.config.schedule.capitalizedFirst,
                "Before each backup, when the config mirror is on: copies the config files mirror-rules lists into the mirror folder so the backup carries them, and writes a Brewfile.",
                activity: { $0.kind == .configs }),
         setting("mirror-rules", "What the config mirror copies: one rsync rule per line, \"+\" to copy and \"-\" to leave out."),
@@ -61,7 +62,7 @@ struct BackupScript: Identifiable, Sendable {
         loader,
         wrapper,
         notify,
-    ]
+    ] }
 
     static let watchdogJob: [BackupScript] = [
         plist(Paths.watchdogJob, "Every hour", "Tells launchd to run restic-data-watchdog every hour."),
@@ -211,7 +212,7 @@ private struct ScriptRow: View {
                 Label("Not executable", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             } else if file?.mirrored == false {
                 Label("Changed since the last backup", systemImage: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                    .help("The config mirror copies it before the next hourly backup.")
+                    .help("The config mirror copies it before the next backup.")
             } else if file?.mirrored == nil {
                 Label("In place", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {

@@ -9,7 +9,7 @@ enum Paths {
     static let statusLog = logDir.appending(path: "status.log")
     static let lastSuccess = logDir.appending(path: "last-success")
     static let lastStart = logDir.appending(path: "last-start")
-    /// When the backup script last exited; launchd starts the next run an hour after that.
+    /// When the backup script last exited; launchd starts the next run one interval after that.
     static let lastFinish = logDir.appending(path: "last-finish")
     static let lastCheck = logDir.appending(path: "last-check")
     static let lastPrune = logDir.appending(path: "last-prune")
@@ -31,7 +31,8 @@ enum Paths {
 
     static let backupJob = "com.simmeringc.restic-data-backup"
     static let watchdogJob = "com.simmeringc.restic-data-watchdog"
-    static let jobInterval: TimeInterval = 3600
+    /// Time between backups (BACKUP_INTERVAL_MINUTES, an hour by default).
+    static var jobInterval: TimeInterval { TimeInterval(config.backupIntervalMinutes * 60) }
 
     /// The settings in effect, reread on every refresh.
     static var config: BackupConfig { ConfigStore.shared.current }

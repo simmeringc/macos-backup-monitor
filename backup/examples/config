@@ -7,6 +7,8 @@
 
 # Where the backup goes. For Backblaze B2 through its S3 API:
 #   s3:s3.<region>.backblazeb2.com/<bucket>
+# Any restic repository works: b2:<bucket>, a local folder such as /Volumes/Backup/restic, or an
+# sftp: or rest: server. Only s3: and b2: repositories read the storage key from Keychain.
 RESTIC_REPOSITORY="s3:s3.us-west-004.backblazeb2.com/my-backup-bucket"
 
 # The host name restic records in each snapshot. Cleanup and the restore test only look at
@@ -16,7 +18,8 @@ RESTIC_HOST="my-mac"
 # The restic binary. Homebrew on Apple silicon installs it here.
 RESTIC_BIN="/opt/homebrew/bin/restic"
 
-# Keychain items (service names) that hold the secrets, in the login keychain.
+# Keychain items (service names) that hold the secrets, in the login keychain. The two key items
+# hold the storage key ID and key (for B2, the application key's keyID and applicationKey).
 KEYCHAIN_REPO_PASSWORD="restic-data-repo"
 KEYCHAIN_B2_KEY_ID="restic-data-b2-id"
 KEYCHAIN_B2_KEY="restic-data-b2-key"
@@ -27,6 +30,9 @@ KEYCHAIN_B2_KEY="restic-data-b2-key"
 # offline copy of the repository password (a password manager, a printed sheet).
 B2_KEY_NAME=""
 PASSWORD_MANAGER=""
+
+# How often launchd starts a backup, in minutes, counted from when the previous run finished.
+BACKUP_INTERVAL_MINUTES="60"
 
 # Retention: every hourly snapshot for KEEP_HOURLY, one a day for KEEP_DAILY.
 KEEP_HOURLY="7d"

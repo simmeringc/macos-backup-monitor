@@ -38,7 +38,7 @@ struct ScheduleView: View {
                 DisclosureGroup(isExpanded: isOpen("backup")) {
                     JobFiles(scripts: BackupScript.backupJob, files: files)
                 } label: {
-                    JobRow(title: "Hourly backup", detail: "launchd starts it every hour; it runs the daily cleanup and the monthly check and restore test when they are due",
+                    JobRow(title: "Backup", detail: "launchd starts it \(Paths.config.schedule) and at login; it runs the daily cleanup and the monthly check and restore test when they are due",
                            label: Paths.backupJob, state: model.backupJob, scripts: BackupScript.backupJob, files: files)
                 }
                 DisclosureGroup(isExpanded: isOpen("watchdog")) {
@@ -66,8 +66,8 @@ struct ScheduleView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section("Retention") {
-                LabeledContent("Every hour", value: "kept \(BackupConfig.describe(Paths.config.keepHourly))")
-                LabeledContent("Every day", value: "kept \(BackupConfig.describe(Paths.config.keepDaily))")
+                LabeledContent("Every backup", value: "kept \(BackupConfig.describe(Paths.config.keepHourly))")
+                LabeledContent("One a day", value: "kept \(BackupConfig.describe(Paths.config.keepDaily))")
                 LabeledContent("After that", value: "hidden in B2 for the bucket's lifecycle period, then deleted")
                 LabeledContent("Data check", value: "monthly, \(Paths.config.checkSubset) re-downloaded")
                 LabeledContent("Restore test", value: "monthly, \(Paths.config.restoreTestFiles) random files compared")

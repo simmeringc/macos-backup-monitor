@@ -496,7 +496,7 @@ private struct CoverageHeader: View {
     private func waitingText(_ count: Int) -> String {
         let folders = "\(count) folder\(count == 1 ? "" : "s")"
         if let runningSince { return "\(folders) join the backup when the run that started at \(Format.clock(runningSince)) finishes." }
-        return "\(folders) join the backup with the next hourly run."
+        return "\(folders) join the backup with the next run."
     }
 }
 

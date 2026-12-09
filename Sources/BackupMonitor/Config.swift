@@ -21,6 +21,8 @@ struct BackupConfig: Equatable, Sendable {
     var restoreTestDirectory: String
     var restoreTestFiles = 3
     var watchdogHours = 3
+    /// How often launchd starts a backup, counted from when the last run finished.
+    var backupIntervalMinutes = 60
     var mirrorDirectory: String?
     var mirrorKeep: [String] = []
     /// Whether the settings file was there to read.
@@ -43,6 +45,8 @@ struct BackupConfig: Equatable, Sendable {
         checkSubset = value("CHECK_SUBSET") ?? checkSubset
         restoreTestFiles = value("RESTORE_TEST_FILES").flatMap(Int.init) ?? restoreTestFiles
         watchdogHours = value("WATCHDOG_HOURS").flatMap(Int.init) ?? watchdogHours
+        backupIntervalMinutes = value("BACKUP_INTERVAL_MINUTES").flatMap(Int.init).flatMap { (5...1440).contains($0) ? $0 : nil }
+            ?? backupIntervalMinutes
         mirrorDirectory = value("MIRROR_DIR")
         mirrorKeep = (value("MIRROR_KEEP") ?? "").split(separator: " ").map(String.init)
     }
@@ -96,6 +100,46 @@ struct BackupConfig: Equatable, Sendable {
         if let scheme = location.range(of: "://") { location = location[scheme.upperBound...] }
         let parts = location.split(separator: "/")
         return parts.count >= 2 ? String(parts[1]) : nil
+    }
+
+    /// s3: and b2: repositories need a storage key from Keychain; a local folder, sftp: or rest:
+    /// server does not.
+    var needsStorageKey: Bool { BackupConfig.needsStorageKey(repository) }
+    static func needsStorageKey(_ repository: String) -> Bool { repository.hasPrefix("s3:") || repository.hasPrefix("b2:") }
+
+    /// Where the backup goes, in a few words: "Backblaze B2 · my-bucket", or the repository itself.
+    var destination: String {
+        if repository.contains("backblazeb2.com") || repository.hasPrefix("b2:"), let bucket { return "Backblaze B2 · \(bucket)" }
+        if repository.hasPrefix("s3:"), let bucket { return "S3 · \(bucket)" }
+        return repository.isEmpty ? "Not set up" : repository
+    }
+
+    /// "every hour", from BACKUP_INTERVAL_MINUTES.
+    var schedule: String { BackupConfig.describeInterval(backupIntervalMinutes) }
+
+    /// "every backup for 7 days, one a day for 90 days".
+    var retention: String {
+        "every backup for \(BackupConfig.describe(keepHourly)), one a day for \(BackupConfig.describe(keepDaily))"
+    }
+
+    /// "every hour", "every 30 minutes", "every 4 hours", "once a day".
+    static func describeInterval(_ minutes: Int) -> String {
+        switch minutes {
+        case 60: "every hour"
+        case 1440: "once a day"
+        case let m where m % 60 == 0: "every \(m / 60) hours"
+        default: "every \(minutes) minutes"
+        }
+    }
+
+    /// "an hour", "30 minutes", "4 hours", "a day": the time between backups.
+    static func intervalLength(_ minutes: Int) -> String {
+        switch minutes {
+        case 60: "an hour"
+        case 1440: "a day"
+        case let m where m % 60 == 0: "\(m / 60) hours"
+        default: "\(minutes) minutes"
+        }
     }
 
     /// "7d" as "7 days", "1y" as "1 year": restic's duration letters, for display.

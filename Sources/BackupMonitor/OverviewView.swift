@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(BackupModel.self) private var model
+    private static var interval: String { BackupConfig.intervalLength(Paths.config.backupIntervalMinutes) }
 
     var body: some View {
         ScrollView {
@@ -11,14 +12,14 @@ struct OverviewView: View {
                     StatCard(title: "Last backup", value: Format.relative(model.lastSuccess),
                              detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
                     StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
-                             detail: model.isBackingUp ? "An hour after this run finishes"
-                                 : "\(Format.clock(model.nextRun)) · an hour after the last run finished",
+                             detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
+                                 : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
                              symbol: "calendar.badge.clock")
                     StatCard(title: "Last cleanup", value: model.lastCleanup.map { Format.relative($0.date) } ?? model.lastPruneDay.map(Self.day) ?? "Not yet",
-                             detail: model.lastCleanup.map { "\($0.summary) · keeps hourly 7 days, daily 90" } ?? "Keeps hourly 7 days, daily 90 days",
+                             detail: model.lastCleanup.map { "\($0.summary) · keeps \(Paths.config.retention)" } ?? "Keeps \(Paths.config.retention)",
                              symbol: "scissors")
                     StatCard(title: "Last integrity check", value: model.lastCheck.map { Format.relative($0.date) } ?? model.lastCheckMonth.map(Self.month) ?? "Not yet",
-                             detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · 5% re-downloaded monthly" } ?? "5% of the backup re-downloaded monthly",
+                             detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · \(Paths.config.checkSubset) re-downloaded monthly" } ?? "\(Paths.config.checkSubset) of the backup re-downloaded monthly",
                              symbol: "checkmark.shield")
                 }
                 recentActivity

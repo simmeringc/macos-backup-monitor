@@ -18,7 +18,7 @@ struct StorageView: View {
                              detail: "At $\(String(format: "%.2f", Self.pricePerTBMonth))/TB/month, plus deleted data B2 keeps 90 days",
                              symbol: "dollarsign.circle")
                     StatCard(title: "Snapshots", value: model.stats.map { "\($0.snapshotsCount)" } ?? "—",
-                             detail: "Hourly for 7 days, daily for 90 days", symbol: "square.stack.3d.up")
+                             detail: Paths.config.retention.capitalizedFirst, symbol: "square.stack.3d.up")
                     StatCard(title: "Free on this Mac", value: Format.bytes(model.diskFree),
                              detail: "Startup disk", symbol: "internaldrive")
                 }

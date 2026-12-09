@@ -143,3 +143,8 @@ struct CardGroupBoxStyle: GroupBoxStyle {
         .cardBackground()
     }
 }
+
+extension String {
+    /// "every hour" as "Every hour".
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}

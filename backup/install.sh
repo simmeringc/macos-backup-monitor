@@ -92,6 +92,7 @@ render_plist() {   # render_plist <label> <output>
   xml_log=${${${LOG_DIR//&/&amp;}//</&lt;}//>/&gt;}
   text=${text//@BIN_DIR@/$xml_bin}
   text=${text//@LOG_DIR@/$xml_log}
+  text=${text//@START_INTERVAL@/$(( ${CFG_BACKUP_INTERVAL_MINUTES:-60} * 60 ))}
   print -r -- "$text" > "$2"
 }
 
@@ -144,13 +145,20 @@ load_config() {
   local out
   out=$(BACKUP_MONITOR_CONFIG_DIR=$(at "$CONFIG_DIR") /bin/zsh -c '
     source "$1" >/dev/null || exit 1
-    for k in RESTIC_REPOSITORY RESTIC_HOST RESTIC_BIN RESTIC_PASSWORD_FILE KEYCHAIN_REPO_PASSWORD KEYCHAIN_B2_KEY_ID KEYCHAIN_B2_KEY RESTORE_TEST_DIR MIRROR_DIR; do
+    for k in RESTIC_REPOSITORY RESTIC_HOST RESTIC_BIN RESTIC_PASSWORD_FILE KEYCHAIN_REPO_PASSWORD KEYCHAIN_B2_KEY_ID KEYCHAIN_B2_KEY \
+             RESTORE_TEST_DIR RESTORE_TEST_FILES MIRROR_DIR KEEP_HOURLY KEEP_DAILY CHECK_SUBSET WATCHDOG_HOURS BACKUP_INTERVAL_MINUTES; do
       print -r -- "$k=${(P)k-}"
     done' _ "$SRC/bin/restic-data-config") || return 1
   local line
   for line in ${(f)out}; do typeset -g "CFG_${line%%=*}=${line#*=}"; done
   RESTIC_BIN=$CFG_RESTIC_BIN
+  # The plist needs a whole number of minutes; check_config reports a bad value.
+  CFG_INTERVAL_GIVEN=$CFG_BACKUP_INTERVAL_MINUTES
+  [[ $CFG_BACKUP_INTERVAL_MINUTES == <5-1440> ]] || CFG_BACKUP_INTERVAL_MINUTES=60
 }
+
+# s3: and b2: repositories read a storage key from Keychain; local, sftp: and rest: ones do not.
+needs_storage_key() { [[ $CFG_RESTIC_REPOSITORY == (s3|b2):* ]]; }
 
 check_config() {
   local file=$(at "$CONFIG_DIR/config") errors=0 n=0 line
@@ -169,7 +177,18 @@ check_config() {
   done
   load_config || { print -u2 "  error: $(tilde "$CONFIG_DIR")/config does not load"; return 1; }
   [[ -n $CFG_RESTIC_REPOSITORY ]] || { print -u2 "  error: RESTIC_REPOSITORY is empty"; errors=1; }
-  local name
+  [[ $CFG_RESTIC_HOST =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' ]] || { print -u2 "  error: RESTIC_HOST \"$CFG_RESTIC_HOST\" may use only letters, digits, . _ -"; errors=1; }
+  local name raw
+  for name in KEEP_HOURLY KEEP_DAILY; do
+    raw=${(P)${:-CFG_$name}}
+    [[ $raw =~ '^([0-9]+[yYmMwWdDhH])+$' ]] || { print -u2 "  error: $name \"$raw\" is not a duration like 7d, 12w or 1y6m"; errors=1; }
+  done
+  [[ $CFG_CHECK_SUBSET =~ '^([0-9]+(\.[0-9]+)?%|[0-9]+/[0-9]+|[0-9]+[KMGT]?)$' ]] || { print -u2 "  error: CHECK_SUBSET \"$CFG_CHECK_SUBSET\" is not a percentage like 5%"; errors=1; }
+  [[ $CFG_RESTORE_TEST_FILES == <1-1000> ]] || { print -u2 "  error: RESTORE_TEST_FILES \"$CFG_RESTORE_TEST_FILES\" is not a number from 1 to 1000"; errors=1; }
+  [[ $CFG_WATCHDOG_HOURS == <1-720> ]] || { print -u2 "  error: WATCHDOG_HOURS \"$CFG_WATCHDOG_HOURS\" is not a number of hours from 1 to 720"; errors=1; }
+  [[ $CFG_INTERVAL_GIVEN == <5-1440> ]] || { print -u2 "  error: BACKUP_INTERVAL_MINUTES \"$CFG_INTERVAL_GIVEN\" is not a number of minutes from 5 to 1440"; errors=1; }
+  [[ $CFG_WATCHDOG_HOURS == <-> ]] && (( CFG_WATCHDOG_HOURS * 60 <= CFG_BACKUP_INTERVAL_MINUTES )) \
+    && warn "WATCHDOG_HOURS ($CFG_WATCHDOG_HOURS) is not longer than the time between backups; the watchdog will alert between runs"
   for name in $CFG_KEYCHAIN_REPO_PASSWORD $CFG_KEYCHAIN_B2_KEY_ID $CFG_KEYCHAIN_B2_KEY; do
     [[ $name =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "  error: Keychain item name \"$name\" may use only letters, digits, . _ -"; errors=1; }
   done
@@ -178,9 +197,11 @@ check_config() {
   if [[ -z $destdir ]]; then
     local missing=()
     [[ -n $CFG_RESTIC_PASSWORD_FILE ]] || /usr/bin/security find-generic-password -s "$CFG_KEYCHAIN_REPO_PASSWORD" >/dev/null 2>&1 || missing+=($CFG_KEYCHAIN_REPO_PASSWORD)
-    for name in $CFG_KEYCHAIN_B2_KEY_ID $CFG_KEYCHAIN_B2_KEY; do
-      /usr/bin/security find-generic-password -s "$name" >/dev/null 2>&1 || missing+=($name)
-    done
+    if needs_storage_key; then
+      for name in $CFG_KEYCHAIN_B2_KEY_ID $CFG_KEYCHAIN_B2_KEY; do
+        /usr/bin/security find-generic-password -s "$name" >/dev/null 2>&1 || missing+=($name)
+      done
+    fi
     for name in $missing; do warn "Keychain item $name is missing: security add-generic-password -s $name -a \"\$USER\" -w"; done
   fi
   return $errors
@@ -322,7 +343,8 @@ do_status() {
 
   if [[ -z $destdir && -n ${CFG_RESTIC_BIN:-} ]]; then
     [[ -x $CFG_RESTIC_BIN ]] && row tool restic present "$CFG_RESTIC_BIN" || row tool restic missing "$CFG_RESTIC_BIN"
-    local name names=($CFG_KEYCHAIN_B2_KEY_ID $CFG_KEYCHAIN_B2_KEY)
+    local name names=()
+    needs_storage_key && names=($CFG_KEYCHAIN_B2_KEY_ID $CFG_KEYCHAIN_B2_KEY)
     if [[ -n $CFG_RESTIC_PASSWORD_FILE ]]; then
       [[ -r $CFG_RESTIC_PASSWORD_FILE ]] && row secret password-file present "$(tilde "$CFG_RESTIC_PASSWORD_FILE")" \
                                          || row secret password-file missing "$(tilde "$CFG_RESTIC_PASSWORD_FILE")"

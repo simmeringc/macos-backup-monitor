@@ -120,26 +120,27 @@ final class BackupModel {
     var lastCheck: RunRecord? { runs.first { $0.kind == .check } }
 
     var health: Health {
-        Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty)
+        Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty,
+                    interval: Paths.jobInterval, watchdog: TimeInterval(Paths.config.watchdogHours) * 3600)
     }
 
-    /// Failing (red) after 3 hours or when the last run failed; late (orange) after 1.5 hours, even
-    /// if the last run also had warnings, so an overdue backup is never hidden; otherwise warning
-    /// (orange) when the last run was saved but couldn't read some files or lost files that
-    /// vanished mid-backup.
+    /// Failing (red) once the watchdog would alert (3 hours by default) or when the last run
+    /// failed; late (orange) after one and a half intervals between backups, even if the last run
+    /// also had warnings, so an overdue backup is never hidden; otherwise warning (orange) when the
+    /// last run was saved but couldn't read some files or lost files that vanished mid-backup.
     nonisolated static func health(isBackingUp: Bool, lastBackupRun: RunRecord?, lastSuccess: Date?, hasRuns: Bool,
+                                   interval: TimeInterval = 3600, watchdog: TimeInterval = 3 * 3600,
                                    now: Date = .now) -> Health {
         if isBackingUp { return lastBackupRun?.outcome == .fail ? .failing : .running }
         guard let lastSuccess else { return hasRuns ? .failing : .unknown }
         if lastBackupRun?.outcome == .fail { return .failing }
         let age = now.timeIntervalSince(lastSuccess)
-        if age > 3 * 3600 { return .failing }
-        if age > 1.5 * 3600 { return .late }
+        if age > max(watchdog, 2 * interval) { return .failing }
+        if age > 1.5 * interval { return .late }
         if lastBackupRun?.shownOutcome == .warn { return .warning }   // saved, but files unreadable or vanished
         return .healthy
     }
 
-    /// launchd fires the job every hour counted from when it last started.
     /// launchd (StartInterval) starts the job an hour after the previous run exits, so a long run
     /// pushes the schedule back. Without a recorded exit, the last event the job logged stands in.
     /// If that hour has passed (the Mac was asleep), launchd runs the job as soon as it can.
