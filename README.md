@@ -21,59 +21,71 @@ storage provider directly. It changes nothing on its own: **Back Up Now** starts
 and Restore writes into a new folder you confirm.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-states-dark.png">
-    <img alt="The menu bar icon: healthy, running, warning, late, failing and unknown" src="docs/images/menubar-states-light.png" width="560">
-  </picture>
+  <a href="docs/images/menubar-states-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-states-dark.png">
+      <img alt="The menu bar icon in each state: healthy, running, warning, late, failing and unknown, labeled" src="docs/images/menubar-states-light.png" width="560">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img alt="The Overview window: backups are up to date, last and next backup, recent activity" src="docs/images/overview-light.png" width="780">
-  </picture>
+  <a href="docs/images/overview-light.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+      <img alt="The Overview window: backups are up to date, last and next backup, recent activity" src="docs/images/overview-light.png" width="780">
+    </picture>
+  </a>
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
-        <img alt="The menu bar panel" src="docs/images/menu-panel-light.png">
-      </picture>
+      <a href="docs/images/menu-panel-light.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
+          <img alt="The menu bar panel" src="docs/images/menu-panel-light.png">
+        </picture>
+      </a>
     </td>
     <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/coverage-dark.png">
-        <img alt="Coverage: the home folder as a tree, with what is backed up and what is skipped" src="docs/images/coverage-light.png">
-      </picture>
+      <a href="docs/images/coverage-light.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/coverage-dark.png">
+          <img alt="Coverage: the home folder as a tree, with what is backed up and what is skipped" src="docs/images/coverage-light.png">
+        </picture>
+      </a>
     </td>
   </tr>
   <tr>
     <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.png">
-        <img alt="Restore: browse any snapshot like a folder" src="docs/images/restore-light.png">
-      </picture>
+      <a href="docs/images/restore-light.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.png">
+          <img alt="Restore: browse any snapshot like a folder" src="docs/images/restore-light.png">
+        </picture>
+      </a>
     </td>
     <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-storage-dark.png">
-        <img alt="First-run setup: where should backups go" src="docs/images/setup-storage-light.png">
-      </picture>
+      <a href="docs/images/setup-storage-light.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-storage-dark.png">
+          <img alt="First-run setup: where should backups go" src="docs/images/setup-storage-light.png">
+        </picture>
+      </a>
     </td>
   </tr>
 </table>
 
 ## Features
 
-- **Menu bar:** A cloud with an upward arrow. A dot means attention: blue is running, orange is warning or late, red is failing. Files that vanish mid-backup count as a warning, with a note
+- **Menu bar:** A cloud with an upward arrow. A dot means attention: blue is running, orange is warning, yellow is late, red is failing. Files that vanish mid-backup count as a warning, with a note
 - **Overview:** Health, live upload progress, last and next backup, cleanup and integrity check
 - **Activity:** Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts, restores. Filter by today, 7 days, 30 days or all time
 - **Snapshots:** Every snapshot, and the files that changed since the one before
 - **Restore:** Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with a size check, progress and a stop button
 - **Storage:** Size in B2, monthly cost estimate, and upload and stored-size history (30 days to all time, by day, week or month). Also today's estimated use against your B2 daily caps, which you enter in the app because B2 has no API for them
-- **Coverage:** The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason) or not backed up. It judges against the latest snapshot and the excludes file. When the backup covers the whole home folder, everything counts as backed up unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, each hidden file and folder is marked by what the config mirror copied: all, part (with what was copied) or none
+- **Coverage:** The home folder as a tree: backed up, waiting for first backup, has exclusions, via config mirror, skipped (with the reason) or not backed up. It judges against the latest snapshot and the excludes file. When the backup covers the whole home folder, everything counts as backed up unless the excludes file skips it, and folders with skipped contents show as "Has exclusions", with the rules that hit them. An Exclusions section under the tree lists every block of the excludes file in plain words, with how many folders or files each one skips. Click a block to highlight the matching rows, or Edit… to open the skip rules in Edit Settings. With a folder list, each hidden file and folder is marked by what the config mirror copied: all, part (with what was copied) or none
 - **Schedule:** Whether the installed scripts and jobs match this version of the app, with Install, Update and Repair. Also Edit Settings, Run Setup Again, the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror and open at login
 - **Security:** Live checks: key cannot delete, one bucket and 90-day lifecycle (Backblaze repositories only), Full Disk Access, restic pinned, Keychain and notifications allowed. Tool access rules appear when `~/.claude/settings.json` exists: they check that deny rules keep coding tools from pruning the backups or reading the backup credentials. A standing warning notes that nothing alerts you off the Mac. The monthly data checks and restore tests are listed here too
 
@@ -211,7 +223,8 @@ Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from 
 |---|---|
 | No dot | Healthy: last backup succeeded |
 | Blue dot | Backup running |
-| Orange dot | Warning or late |
+| Orange dot | Warning |
+| Yellow dot | Late |
 | Red dot | Failing |
 | Gray dot | No backups yet |
 
@@ -337,7 +350,7 @@ the two key items). To delete the backup itself, remove the repository from the 
 - **`WARN ... operation not permitted` or `Backup incomplete`:** restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`)
 - **`SKIP previous run still going` for many hours:** A run is stuck or a lock is held. Look for a restic process. If there is none, run `restic-data unlock` and kick the job
 - **`repository is already locked`:** Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through
-- **The icon is orange (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
+- **The icon is yellow (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
 - **Schedule says Older version, Missing or Not loaded:** Click Update or Repair, or run `backup/install.sh`
 - **No alerts arrive:** Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission
 - **A backup fails with a quota or cap message:** The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day
