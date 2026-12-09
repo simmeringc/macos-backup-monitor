@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
+dist/
 .DS_Store
 # Never commit renders, logs or file listings from this Mac.
 shots/
