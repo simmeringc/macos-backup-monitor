@@ -30,7 +30,7 @@ enum Audit {
                                detail: pinnedList.contains("restic")
                                    ? "restic \(resticVersion). Upgrades are deliberate: wait 14 days, re-grant Full Disk Access."
                                    : "restic \(resticVersion) can be upgraded by a plain `brew upgrade`. Run `brew pin restic`."))
-        items.append(claudeRules())
+        if let rules = toolAccessRules() { items.append(rules) }
         items.append(await keychain)
         items.append(await notifications)
         items.append(offMacAlerts)
@@ -147,17 +147,21 @@ enum Audit {
         return paths.contains(root) || paths.contains(root + "/Desktop")
     }
 
-    private static func claudeRules() -> AuditItem {
-        let url = Paths.home.appending(path: ".claude/settings.json")
-        let deny = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any])
+    /// The deny rules that keep a coding tool from pruning the backups or reading the backup
+    /// credentials. The check appears only when the tool's settings file exists; a Mac without
+    /// one has nothing to check, so it is not shown as a failure.
+    static func toolAccessRules(settings: URL = Paths.home.appending(path: ".claude/settings.json")) -> AuditItem? {
+        guard let data = try? Data(contentsOf: settings) else { return nil }
+        let deny = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
             .flatMap { $0["permissions"] as? [String: Any] }
             .flatMap { $0["deny"] as? [String] } ?? []
         let required = ["Bash(restic-data forget*)", "Bash(restic-data prune*)", "Bash(security find-generic-password*)"]
         let missing = required.filter { !deny.contains($0) }
-        return AuditItem(id: "claude", title: "Claude cannot prune backups or read the keys",
+        return AuditItem(id: "tool-rules", title: "Tool access rules",
                          status: missing.isEmpty ? .pass : .fail,
-                         detail: missing.isEmpty ? "\(deny.filter { $0.contains("restic") || $0.contains("security") }.count) deny rules in ~/.claude/settings.json."
-                                                 : "Missing: \(missing.joined(separator: ", ")).")
+                         detail: missing.isEmpty
+                            ? "Deny rules in ~/.claude/settings.json keep coding tools from pruning the backups or reading the backup credentials."
+                            : "~/.claude/settings.json is missing deny rules that keep coding tools from pruning the backups or reading the backup credentials: \(missing.joined(separator: ", ")).")
     }
 
     private static func keychainCheck() async -> AuditItem {

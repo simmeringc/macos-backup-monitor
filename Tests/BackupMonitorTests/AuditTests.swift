@@ -41,3 +41,40 @@ import UserNotifications
         #expect(item.detail.contains("asleep") && item.detail.contains("Fix:"))
     }
 }
+
+/// The tool access rules check reads a coding tool's settings file. With no such file there is
+/// nothing to check, so the item is absent rather than failed.
+@Suite struct ToolAccessRules {
+    private func settings(_ json: String?) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "bm-tool-rules-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appending(path: "settings.json")
+        if let json { try Data(json.utf8).write(to: file) }
+        return file
+    }
+
+    @Test func noSettingsFileHidesTheCheck() throws {
+        #expect(Audit.toolAccessRules(settings: try settings(nil)) == nil)
+    }
+
+    @Test func allRulesPresentPasses() throws {
+        let file = try settings(#"{"permissions":{"deny":["Bash(restic-data forget*)","Bash(restic-data prune*)","Bash(security find-generic-password*)"]}}"#)
+        let item = try #require(Audit.toolAccessRules(settings: file))
+        #expect(item.status == .pass)
+        #expect(item.title == "Tool access rules")
+        #expect(item.detail.contains("keep coding tools from pruning the backups or reading the backup credentials"))
+    }
+
+    @Test func missingRulesFailAndNameThem() throws {
+        let file = try settings(#"{"permissions":{"deny":["Bash(restic-data forget*)"]}}"#)
+        let item = try #require(Audit.toolAccessRules(settings: file))
+        #expect(item.status == .fail)
+        #expect(item.detail.contains("Bash(security find-generic-password*)"))
+        #expect(!item.detail.contains("Bash(restic-data forget*)"))
+    }
+
+    @Test func aSettingsFileWithoutPermissionsFails() throws {
+        let item = try #require(Audit.toolAccessRules(settings: try settings("{}")))
+        #expect(item.status == .fail)
+    }
+}
