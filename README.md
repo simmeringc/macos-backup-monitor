@@ -16,25 +16,63 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Restore | Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with size check, progress and stop |
 | Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason), not backed up (judged against the latest snapshot and the excludes file). When the backup covers the whole home folder, every item is backed up directly unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, every hidden file and folder is instead marked by what the config mirror copied of it: all, part (with what was copied) or none |
-| Schedule | The two launchd jobs, retention, every backup script (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
+| Schedule | Setup (whether the installed scripts and jobs match this version of the app, with Install, Update and Repair), the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
 | Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed, and a standing warning that there are no off-Mac alerts (if the Mac is off or asleep, or the app has quit, nobody is told backups stopped; fix: an external heartbeat such as Healthchecks.io); the monthly data checks and restore tests |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
 
+## Install
+
+The backup itself is a set of zsh scripts and two launchd jobs. They live in this repository
+under `backup/` and ship inside the app; the installer copies them into place:
+
+```sh
+make install                    # or: backup/install.sh
+```
+
+The first run creates `~/.config/backup-monitor/` from the examples in `backup/examples/` and
+stops. Fill in `config` (at least `RESTIC_REPOSITORY` and `RESTIC_HOST`), store the secrets in
+Keychain, and run it again:
+
+```sh
+security add-generic-password -s restic-data-repo -a "$USER" -w     # repository password
+security add-generic-password -s restic-data-b2-id -a "$USER" -w    # B2 key ID
+security add-generic-password -s restic-data-b2-key -a "$USER" -w   # B2 application key
+make install
+```
+
+The installer puts the scripts in `~/.local/bin` and the jobs in `~/Library/LaunchAgents`, then
+loads the jobs. It changes only what differs, so the same command updates and repairs, and it
+never overwrites the settings. Scripts are replaced atomically, so a backup that is running
+finishes with the copy it started with; a job whose plist changed is reloaded only when no
+backup is running. Any file it replaces that it did not install, or that was edited by hand,
+is kept in `~/Library/Application Support/Backup Monitor/replaced/`.
+
+```sh
+backup/install.sh status        # what is installed and whether it matches this copy
+backup/install.sh --dry-run     # what an install would change, changing nothing
+backup/install.sh uninstall     # unload the jobs, remove scripts and plists (--purge: settings and logs too)
+```
+
+Schedule shows the same status and runs the bundled installer with one click. The repository
+password and B2 key never leave Keychain (or `RESTIC_PASSWORD_FILE`, if you set it), and the
+settings file holds no secrets.
+
 ## How it fits together
 
 | Piece | Location |
 |---|---|
-| Backup scripts | `~/.local/bin/restic-data*` (not in this repo; mirrored hourly into `~/data`, described in Schedule) |
-| Config mirror | `restic-data-configs` copies selected hidden files into `~/data/config-mirror/devices/<this Mac>/live/home`, dropping the leading dot of each top-level name (`~/.claude` is `home/claude`); it never deletes `home/hermit-bot` |
-| Restore test | `restic-data-restore-test`, monthly: restores 3 random unchanged files under `~/data` and compares them byte for byte |
-| Folders backed up | `~/.config/restic-data/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
-| What is skipped | Only caches (including rebuildable tool output such as node_modules), logs (including crash dumps), Trash, sockets and temporary files, system indexes (Spotlight, Biome), indexes and caches an app rebuilds (Mail's Envelope Index and remote-content cache, Shortcuts' ToolKit, Chrome's Safe Browsing lists and segmentation_platform metrics, the Photos library's search index and media analysis, the iMessage lookup cache, the System Settings cache), macOS prediction and usage data (DuetExpertCenter, Knowledge, PersonalizationPortrait, the MicroLocation daemon's database, Daemon Containers ActionTranscript, every Saved Application State window-restore folder), two macOS system files no app may read (they fail every run), a desktop app's VM disk image (rebuilt by the app and rewritten every run), all app sandboxes in `~/Library/Containers` (mostly temp files and caches; a macOS attribute on each sandbox folder made restic re-upload about 300 MB every hour, so app data that lives only there, such as a clipboard manager's history, is not backed up; shared `Group Containers` still are), online-only iCloud files (`--exclude-cloud-files`, so they are never downloaded) and login files tied to this Mac; all of `~/Library` (Mail, Messages, app data, Preferences) is otherwise backed up. Folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus the restic patterns in `~/.config/restic-data/excludes`. Coverage matches them the way restic does (`$HOME`, `**`, later `!` lines put things back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable names (node_modules, .venv and similar) never apply inside `~/Applications` or `~/.vscode/extensions`, where apps and extensions carry them as part of the install |
+| Backup scripts | `backup/bin/restic-data*` in this repository, installed to `~/.local/bin` (described in Schedule) |
+| Settings | `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app: repository, host name, restic path, Keychain item names, retention, the monthly checks, the watchdog limit and the config mirror. `backup/examples/config` documents every key |
+| Config mirror | Optional (`MIRROR_DIR`): `restic-data-configs` copies the hidden files `~/.config/backup-monitor/mirror-rules` lists into `MIRROR_DIR/home`, dropping the leading dot of each top-level name (`~/.zshrc` is `home/zshrc`); it never touches the names in `MIRROR_KEEP` |
+| Restore test | `restic-data-restore-test`, monthly: restores a few random unchanged files under `RESTORE_TEST_DIR` and compares them byte for byte |
+| Folders backed up | `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
+| What is skipped | Only caches (including rebuildable tool output such as node_modules), logs (including crash dumps), Trash, sockets and temporary files, system indexes (Spotlight, Biome), indexes and caches an app rebuilds (Mail's Envelope Index and remote-content cache, Shortcuts' ToolKit, Chrome's Safe Browsing lists and segmentation_platform metrics, the Photos library's search index and media analysis, the iMessage lookup cache, the System Settings cache), macOS prediction and usage data (DuetExpertCenter, Knowledge, PersonalizationPortrait, the MicroLocation daemon's database, Daemon Containers ActionTranscript, every Saved Application State window-restore folder), two macOS system files no app may read (they fail every run), a desktop app's VM disk image (rebuilt by the app and rewritten every run), all app sandboxes in `~/Library/Containers` (mostly temp files and caches; a macOS attribute on each sandbox folder made restic re-upload about 300 MB every hour, so app data that lives only there, such as a clipboard manager's history, is not backed up; shared `Group Containers` still are), online-only iCloud files (`--exclude-cloud-files`, so they are never downloaded) and login files tied to this Mac; all of `~/Library` (Mail, Messages, app data, Preferences) is otherwise backed up. Folders marked with `CACHEDIR.TAG` (`--exclude-caches`) plus the restic patterns in `~/.config/backup-monitor/excludes` (`backup/examples/excludes` is a starting point). Coverage matches them the way restic does (`$HOME`, `**`, later `!` lines put things back) and shows the `# Skipped: <reason>` comment above each block. Rebuildable names (node_modules, .venv and similar) never apply inside `~/Applications` or `~/.vscode/extensions`, where apps and extensions carry them as part of the install |
 | Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
 | Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
 | Repository queries | `restic-data <command> --json --no-lock` (never blocks a running backup); restores take restic's shared lock |
-| Secrets | Login Keychain; the app reads the B2 key only to ask B2 what the key may do |
+| Secrets | Login Keychain (item names set in the settings); the app reads the B2 key only to ask B2 what the key may do |
 
 ## Build
 
@@ -51,7 +89,7 @@ Certificate, type Code Signing), so macOS keeps the app's permissions across reb
 Without it the app is signed ad hoc.
 
 ```sh
-swift test                      # status.log parsing, health, coverage, cap math, storage history, alerts check
+make test                       # swift test, then the installer test (stages an install in a temporary folder)
 ```
 
 ## Screenshots for review
@@ -67,67 +105,56 @@ synthetic hourly history instead of the real log, and to time parsing it (`scale
 
 ## Recovering after losing this Mac
 
-Everything needed is in B2 and your password manager; nothing here is secret. The steps restore `~/data`
-first, because it carries the backup scripts, launchd jobs and settings (the config mirror),
-then rebuild the backup on the new Mac.
+Everything needed is in B2 and in your offline copy of the secrets (a password manager);
+nothing in this repository is secret. The steps restore the backup first, then reinstall the
+scripts and jobs with the installer.
 
-From your password manager you need the **restic repository password** and the **B2 master application
-key** (key ID and key), plus the Backblaze account login.
+From the offline copy you need the **restic repository password** and the **B2 master
+application key** (key ID and key), plus the Backblaze account login.
 
 1. **Install restic.** Install Homebrew, then `brew install restic`. Any restic from 0.19 on
    reads this repository.
 2. **Allow the download.** In the B2 console, under Caps & Alerts, set the daily download cap
-   above what you will restore (a full restore can be large). A cap stops a restore partway.
+   above what you will restore. A cap stops a restore partway.
 3. **Connect to the repository** in a terminal, using the master key for now:
 
    ```sh
-   export RESTIC_REPOSITORY="s3:s3.us-west-001.backblazeb2.com/my-mac-backup"
+   export RESTIC_REPOSITORY="s3:s3.<region>.backblazeb2.com/<bucket>"
    export AWS_ACCESS_KEY_ID="<master key ID>"
    read -s AWS_SECRET_ACCESS_KEY && export AWS_SECRET_ACCESS_KEY
    read -s RESTIC_PASSWORD && export RESTIC_PASSWORD
    restic snapshots
    ```
 
-4. **Restore `~/data`.** Snapshots store full paths (`/Users/<name>/data`), so restore that
-   folder into place. It resumes if interrupted; run it again with the same command.
+4. **Restore the home folder.** Snapshots store full paths (`/Users/<name>/...`), so restore
+   each folder into place. It resumes if interrupted; run it again with the same command.
 
    ```sh
-   restic restore latest:/Users/<name>/data --target ~/data
+   restic restore latest:/Users/<name>/Documents --target ~/Documents
    ```
 
-   Restore the other home folders (Desktop, Documents and the rest) the same way, or later
-   from Backup Monitor. restic does not keep macOS created dates; modified dates are kept.
-5. **Bring back the setup** from the config mirror,
-   `~/data/config-mirror/devices/<this Mac>/live`:
-   - `brew bundle --file <mirror>/Brewfile` reinstalls the apps, then `brew pin restic`.
-   - Copy `<mirror>/home/local/bin/restic-data*` to `~/.local/bin`, `<mirror>/home/config/restic-data`
-     to `~/.config`, and the two `com.simmeringc.restic-data-*.plist` files from
-     `<mirror>/home/Library/LaunchAgents` to `~/Library/LaunchAgents`.
-   - Top-level names in `<mirror>/home` have no leading dot, so nothing in `~/data` is hidden: put
-     the dot back when restoring (`home/zshrc` is `~/.zshrc`, `home/claude` is `~/.claude`,
-     `home/config` is `~/.config`). Names inside those folders keep their dots. `home/Library`
-     is `~/Library`. `home/hermit-bot` holds a bot's skills and is not a home folder.
-     Snapshots from before 2026-10-08 still use the dotted names (`home/.claude`).
-6. **Make a new backup key** that cannot delete, and store it with the password in Keychain
+   Restore `~/.config/backup-monitor` the same way first: it holds the settings. Restore the
+   rest now or later from Backup Monitor. restic does not keep macOS created dates; modified
+   dates are kept. With the config mirror on, `<mirror>/Brewfile` reinstalls the apps
+   (`brew bundle --file <mirror>/Brewfile`, then `brew pin restic`), and top-level names in
+   `<mirror>/home` have no leading dot: put it back when restoring (`home/zshrc` is
+   `~/.zshrc`, `home/config` is `~/.config`; `home/Library` is `~/Library`).
+5. **Make a new backup key** that cannot delete, and store it with the password in Keychain
    (each `security` command asks for the value):
 
    ```sh
    b2 account authorize                      # master key ID and key
-   b2 key create --bucket my-mac-backup my-mac-backup-key-3 listBuckets,listFiles,readFiles,writeFiles
+   b2 key create --bucket <bucket> <new key name> listBuckets,listFiles,readFiles,writeFiles
    security add-generic-password -s restic-data-repo -a "$USER" -w
    security add-generic-password -s restic-data-b2-id -a "$USER" -w
    security add-generic-password -s restic-data-b2-key -a "$USER" -w
    ```
 
    Then `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD` so the master key
-   leaves the shell, and save the new key in your password manager.
-7. **Start the backup.** Give `/opt/homebrew/Cellar/restic/<version>/bin/restic` Full Disk
-   Access in System Settings, then load the jobs:
-
-   ```sh
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simmeringc.restic-data-backup.plist
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simmeringc.restic-data-watchdog.plist
-   ```
-
-   The first backup finds the restored files already in B2 and uploads almost nothing.
-8. **Reinstall Backup Monitor**: clone this repository and run `scripts/build-app.sh`.
+   leaves the shell, save the new key with your offline copy, and put its name in
+   `B2_KEY_NAME`.
+6. **Start the backup.** Clone this repository and run `make install`: it installs the scripts
+   and loads the jobs with the restored settings. Then give restic (the path the installer
+   prints) Full Disk Access in System Settings. The first backup finds the restored files
+   already in B2 and uploads almost nothing.
+7. **Reinstall Backup Monitor** from the same clone: `make app`.
