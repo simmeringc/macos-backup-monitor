@@ -16,13 +16,33 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 | Restore | Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with size check, progress and stop |
 | Storage | Size in B2, monthly cost estimate, upload and stored-size history (30 days to all time, grouped by day, week or month), and today's estimated use against the B2 daily caps (caps entered in the app: B2 has no API for them) |
 | Coverage | The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason), not backed up (judged against the latest snapshot and the excludes file). When the backup covers the whole home folder, every item is backed up directly unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, every hidden file and folder is instead marked by what the config mirror copied of it: all, part (with what was copied) or none |
-| Schedule | Setup (whether the installed scripts and jobs match this version of the app, with Install, Update and Repair), the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
+| Schedule | Setup (whether the installed scripts and jobs match this version of the app, with Install, Update and Repair; Edit Settings; Run Setup Again), the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror, open at login |
 | Security | Live checks: key cannot delete, one bucket, 90-day lifecycle, Full Disk Access, restic pinned, optional deny rules for command-line tools (so they cannot prune the repository or read its keys), Keychain, notifications allowed, and a standing warning that there are no off-Mac alerts (if the Mac is off or asleep, or the app has quit, nobody is told backups stopped; fix: an external heartbeat such as Healthchecks.io); the monthly data checks and restore tests |
 
 It also shows the backup alerts: the scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
 
 ## Install
+
+Open Backup Monitor. With no settings yet, it opens a setup window that walks through:
+
+1. **Storage**: a Backblaze B2 bucket (endpoint, bucket, optional folder) and an application
+   key, or any other restic repository (a local folder, `sftp:` or `rest:`).
+2. **Password**: create a new repository, or connect to an existing one (moving to a new Mac).
+   Suggest Password makes a strong one.
+3. **This Mac**: the host name restic records, defaulting to the Mac's name.
+4. **Folders**: the whole home folder, or chosen folders, and the skip rules.
+5. **Schedule**: how often to back up, how much history to keep, and when the watchdog alerts.
+6. **Full Disk Access**: how to give it to restic.
+7. **Finish**: Set Up tests the connection (or creates the repository), saves the password and
+   key in the login keychain, writes the settings, installs the scripts and jobs, and starts
+   the first backup with its progress shown. If a step fails, it says why and changes nothing
+   after it.
+
+Later, Schedule > Setup > **Edit Settings** changes the folders, skip rules, schedule, history,
+host name and monthly checks, and **Run Setup Again** moves to other storage or a new password.
+
+### From a terminal
 
 The backup itself is a set of zsh scripts and two launchd jobs. They live in this repository
 under `backup/` and ship inside the app; the installer copies them into place:
@@ -41,6 +61,9 @@ security add-generic-password -s restic-data-b2-id -a "$USER" -w    # B2 key ID
 security add-generic-password -s restic-data-b2-key -a "$USER" -w   # B2 application key
 make install
 ```
+
+Only `s3:` and `b2:` repositories need the two key items. The installer checks the settings
+before it installs anything and names the key that is wrong.
 
 The installer puts the scripts in `~/.local/bin` and the jobs in `~/Library/LaunchAgents`, then
 loads the jobs. It changes only what differs, so the same command updates and repairs, and it
@@ -64,7 +87,7 @@ settings file holds no secrets.
 | Piece | Location |
 |---|---|
 | Backup scripts | `backup/bin/restic-data*` in this repository, installed to `~/.local/bin` (described in Schedule) |
-| Settings | `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app: repository, host name, restic path, Keychain item names, retention, the monthly checks, the watchdog limit and the config mirror. `backup/examples/config` documents every key |
+| Settings | `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app: repository, host name, restic path, Keychain item names, schedule (`BACKUP_INTERVAL_MINUTES`, rendered into the backup job's plist), retention, the monthly checks, the watchdog limit and the config mirror. `backup/examples/config` documents every key. Setup and Edit Settings change only the lines they own and keep the rest of the file, comments included |
 | Config mirror | Optional (`MIRROR_DIR`): `restic-data-configs` copies the hidden files `~/.config/backup-monitor/mirror-rules` lists into `MIRROR_DIR/home`, dropping the leading dot of each top-level name (`~/.zshrc` is `home/zshrc`); it never touches the names in `MIRROR_KEEP` |
 | Restore test | `restic-data-restore-test`, monthly: restores a few random unchanged files under `RESTORE_TEST_DIR` and compares them byte for byte |
 | Folders backed up | `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
@@ -90,7 +113,15 @@ Without it the app is signed ad hoc.
 
 ```sh
 make test                       # swift test, then the installer test (stages an install in a temporary folder)
+make dmg                        # release app and drag-to-Applications disk image in dist/
 ```
+
+`make test` includes a full setup run against a throwaway local restic repository in a
+temporary home folder: it installs the scripts there, runs a real backup and restore test,
+and checks the results. It never touches the real settings, Keychain or launchd jobs.
+
+`make dmg` signs the app ad hoc. [docs/releasing.md](docs/releasing.md) covers opening it on
+another Mac and how to sign with a Developer ID and notarize it.
 
 ## Screenshots for review
 
@@ -100,7 +131,8 @@ The app can render every screen itself, in light and dark, without Screen Record
 "$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
 ```
 
-Add `--scale-test` to render Storage, Activity and every history range from two years of
+Add `--setup` to render every setup step instead (with sample answers; nothing is saved), or
+`--scale-test` to render Storage, Activity and every history range from two years of
 synthetic hourly history instead of the real log, and to time parsing it (`scale-test.txt`).
 
 ## Recovering after losing this Mac
@@ -158,3 +190,9 @@ application key** (key ID and key), plus the Backblaze account login.
    prints) Full Disk Access in System Settings. The first backup finds the restored files
    already in B2 and uploads almost nothing.
 7. **Reinstall Backup Monitor** from the same clone: `make app`.
+
+Steps 6 and 7 can also be done in the app instead of the terminal: install it (`make app`, or
+from the disk image), and in setup choose **Connect to an existing repository**, enter the key
+from step 5 and the repository password, and give the Mac the old host name so cleanup and the
+restore test carry on with the same history. Setup saves both in Keychain, so the `security`
+commands in step 5 can be skipped.
