@@ -86,7 +86,7 @@ $HOME/Library/Biome
 $HOME/Library/Application Support/FileProvider/*/wharf/tombstone
 $HOME/Library/Group Containers/group.com.apple.secure-control-center-preferences
 
-# Skipped: Claude desktop's VM disk image, rebuilt by the app and churns every run
+# Skipped: a desktop app's VM disk image, rebuilt by the app and churns every run
 $HOME/Library/Application Support/Claude/vm_bundles
 
 # Skipped: socket or temporary file

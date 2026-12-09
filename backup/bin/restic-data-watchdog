@@ -5,7 +5,15 @@
 source "${0:A:h}/restic-data-config" || exit 1
 
 last=$(cat "$LOGDIR/last-success" 2>/dev/null || print 0)
-age=$(( ($(date +%s) - last) / 3600 ))
+if (( last > 0 )); then
+  age=$(( ($(date +%s) - last) / 3600 ))
+else
+  # No backup has ever succeeded (a fresh install, or the first backup has not finished). Count
+  # from the first time the watchdog looked, so setup does not alert with an age measured from 1970.
+  mkdir -p "$LOGDIR"
+  [[ -s "$LOGDIR/watchdog-first-seen" ]] || date +%s > "$LOGDIR/watchdog-first-seen"
+  age=$(( ($(date +%s) - $(cat "$LOGDIR/watchdog-first-seen" 2>/dev/null || date +%s)) / 3600 ))
+fi
 # Stay quiet while restic is working: the monthly check locks the repository for hours, a large
 # first upload can run longer than the limit, and the nightly forget+prune holds the lock too.
 # A run going for over 12 hours still alerts.

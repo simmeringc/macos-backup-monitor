@@ -105,11 +105,18 @@ struct BackupConfig: Equatable, Sendable {
     /// s3: and b2: repositories need a storage key from Keychain; a local folder, sftp: or rest:
     /// server does not.
     var needsStorageKey: Bool { BackupConfig.needsStorageKey(repository) }
+    /// The repository is in Backblaze B2 (native or through its S3 endpoint), so the B2 API applies.
+    var isBackblaze: Bool { repository.contains("backblazeb2.com") || repository.hasPrefix("b2:") }
+    /// Keychain items the backup needs for this repository: the password (unless a password file
+    /// is used) and, for cloud storage, the storage key.
+    var requiredKeychainItems: [String] {
+        (passwordFile == nil ? [keychainRepoPassword] : []) + (needsStorageKey ? [keychainKeyID, keychainKey] : [])
+    }
     static func needsStorageKey(_ repository: String) -> Bool { repository.hasPrefix("s3:") || repository.hasPrefix("b2:") }
 
     /// Where the backup goes, in a few words: "Backblaze B2 · my-bucket", or the repository itself.
     var destination: String {
-        if repository.contains("backblazeb2.com") || repository.hasPrefix("b2:"), let bucket { return "Backblaze B2 · \(bucket)" }
+        if isBackblaze, let bucket { return "Backblaze B2 · \(bucket)" }
         if repository.hasPrefix("s3:"), let bucket { return "S3 · \(bucket)" }
         if repository.hasPrefix("/") {
             let name = URL(filePath: repository).lastPathComponent
@@ -121,7 +128,7 @@ struct BackupConfig: Equatable, Sendable {
     /// Where the backup lives, for a sentence: "Backblaze B2", "S3", "the repository folder", or
     /// "your repository" for sftp: and rest: servers.
     var place: String {
-        if repository.contains("backblazeb2.com") || repository.hasPrefix("b2:") { return "Backblaze B2" }
+        if isBackblaze { return "Backblaze B2" }
         if repository.hasPrefix("s3:") { return "S3" }
         if repository.hasPrefix("/") { return "the repository folder" }
         return "your repository"

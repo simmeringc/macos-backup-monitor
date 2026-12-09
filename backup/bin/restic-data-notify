@@ -11,5 +11,11 @@ print -r -- "$(date '+%Y-%m-%d %H:%M') ALERT $1: $2" >> "$LOGDIR/status.log"
 
 # open fails when no app has registered the backup-monitor:// scheme.
 if ! /usr/bin/open -g "backup-monitor://notify?subtitle=$(uri "$1")&message=$(uri "$2")" 2>/dev/null; then
-  /usr/bin/osascript -e "display notification \"${2//\"/\\\"}\" with title \"Backup Monitor\" subtitle \"${1//\"/\\\"}\"" >/dev/null 2>&1
+  # The text goes in as arguments, never into the script source, so quotes and backslashes in an
+  # error message or file name cannot run AppleScript.
+  /usr/bin/osascript - "$1" "$2" >/dev/null 2>&1 <<'APPLESCRIPT'
+on run argv
+  display notification (item 2 of argv) with title "Backup Monitor" subtitle (item 1 of argv)
+end run
+APPLESCRIPT
 fi

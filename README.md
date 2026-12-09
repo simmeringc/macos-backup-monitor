@@ -141,8 +141,9 @@ backup/install.sh uninstall     # unload the jobs, remove scripts and plists (--
 ```
 
 Schedule shows the same status and runs the bundled installer with one click. The repository
-password and B2 key never leave Keychain (or `RESTIC_PASSWORD_FILE`, if you set it), and the
-settings file holds no secrets.
+password and storage key are kept in Keychain (or `RESTIC_PASSWORD_FILE`, if you set it), and the
+settings file holds no secrets. `restic-data` hands them to restic as environment variables for
+each run, and Security reads the B2 key to ask Backblaze what it may do.
 
 ## How it fits together
 
@@ -184,6 +185,7 @@ The scripts raise an alert (a notification, also written to `status.log` as an `
 Activity shows) when:
 
 - a backup fails (`Backup failed`), or is saved with unreadable files (`Backup incomplete`)
+- the config mirror fails (`Config copy failed`)
 - the daily cleanup fails (`Cleanup failed`), the monthly integrity check fails (`Backup check failed`) or
   the monthly restore test finds a difference (`Restore test failed`)
 - the watchdog finds no successful backup for `WATCHDOG_HOURS` (`No backup in N hours`), which
@@ -275,12 +277,12 @@ the two key items). To delete the backup itself, remove the repository from the 
 | `FAIL exit 1 ... Fatal: unable to open repository` or a key error | The repository, the storage key or the password is wrong or expired. Check `restic-data-config show`, then `restic-data snapshots` for the exact error. Make a new key and update the Keychain item |
 | `WARN ... operation not permitted` or `Backup incomplete` | restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`) |
 | `SKIP previous run still going` for many hours | A run is stuck or a lock is held. Look for a restic process; if none, `restic-data unlock` and kick the job |
-| `repository is already locked` | Another restic run, often the monthly check, holds the lock. It clears when that run ends; the scripts wait for it |
+| `repository is already locked` | Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it; a backup or cleanup that meets the lock fails at once with an alert, and the next run goes through |
 | The icon is orange: late | The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule) |
 | Schedule says **Older version**, **Missing** or **Not loaded** | Click Update or Repair, or run `backup/install.sh` |
 | No alerts arrive | Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission |
 | A backup fails with a quota or cap message | The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day |
-| Restore fails or stops partway | Check the free space on the destination and the provider's download cap, then run the restore again: it resumes |
+| Restore fails or stops partway | Check the free space on the destination and the provider's download cap, then run the restore again. A retry goes to a new folder and downloads the files again |
 
 ## Build
 
@@ -297,13 +299,15 @@ Certificate, type Code Signing), so macOS keeps the app's permissions across reb
 Without it the app is signed ad hoc.
 
 ```sh
-make test                       # swift test, then the installer test (stages an install in a temporary folder)
+make test                       # swift test, then the installer and script tests (temporary folders only)
 make dmg                        # release app and drag-to-Applications disk image in dist/
 ```
 
 `make test` includes a full setup run against a throwaway local restic repository in a
 temporary home folder: it installs the scripts there, runs a real backup and restore test,
-and checks the results. It never touches the real settings, Keychain or launchd jobs.
+and checks the results. The tests use temporary folders and a stand-in for launchd, so they
+write no real settings and load no real job. A few read-only Keychain lookups (whether an item
+exists, never its value) still run against your login keychain.
 
 `make dmg` signs the app ad hoc. [docs/releasing.md](docs/releasing.md) covers opening it on
 another Mac and how to sign with a Developer ID and notarize it.

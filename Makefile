@@ -4,9 +4,10 @@
 build:            ## Compile the app
 	swift build -c release --product BackupMonitor
 
-test:             ## Unit tests and the installer test
+test:             ## Unit tests, the installer test and the script tests
 	swift test
 	backup/tests/install-test.sh
+	backup/tests/script-test.sh
 
 app:              ## Build and install ~/Applications/Backup Monitor.app, then open it
 	scripts/build-app.sh

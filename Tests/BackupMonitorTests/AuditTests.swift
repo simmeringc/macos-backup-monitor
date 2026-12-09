@@ -78,3 +78,30 @@ import UserNotifications
         #expect(item.status == .fail)
     }
 }
+
+/// The audit talks to Backblaze only for Backblaze repositories, and asks Keychain only for the
+/// items the repository type needs.
+@Suite struct StorageAwareAudit {
+    private func config(_ repository: String, extra: [String: String] = [:]) -> BackupConfig {
+        BackupConfig(values: ["RESTIC_REPOSITORY": repository].merging(extra) { $1 }, home: "/Users/alex")
+    }
+
+    @Test func onlyBackblazeRepositoriesUseTheB2Api() {
+        #expect(config("s3:s3.us-west-004.backblazeb2.com/bucket").isBackblaze)
+        #expect(config("b2:bucket:path").isBackblaze)
+        #expect(!config("s3:s3.amazonaws.com/bucket").isBackblaze)
+        #expect(!config("s3:https://minio.example.com/bucket").isBackblaze)
+        #expect(!config("/Volumes/Backup").isBackblaze)
+        #expect(!config("sftp:user@host:/backups").isBackblaze)
+    }
+
+    @Test func keychainItemsFollowTheRepository() {
+        #expect(config("s3:s3.amazonaws.com/bucket").requiredKeychainItems == ["restic-data-repo", "restic-data-b2-id", "restic-data-b2-key"])
+        #expect(config("/Volumes/Backup").requiredKeychainItems == ["restic-data-repo"])
+        #expect(config("sftp:user@host:/backups").requiredKeychainItems == ["restic-data-repo"])
+        let withFile = config("/Volumes/Backup", extra: ["RESTIC_PASSWORD_FILE": "/Users/alex/pw"])
+        #expect(withFile.requiredKeychainItems.isEmpty)
+        let cloudWithFile = config("b2:bucket:path", extra: ["RESTIC_PASSWORD_FILE": "/Users/alex/pw"])
+        #expect(cloudWithFile.requiredKeychainItems == ["restic-data-b2-id", "restic-data-b2-key"])
+    }
+}

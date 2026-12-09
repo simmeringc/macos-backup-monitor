@@ -57,6 +57,9 @@ enum Audit {
 
     private static func b2Checks() async -> [AuditItem] {
         let config = Paths.config
+        // The B2 API is only for Backblaze repositories. For any other storage the key in Keychain
+        // belongs to another provider and must never be sent to Backblaze.
+        guard config.isBackblaze else { return [] }
         guard let keyID = await keychainSecret(config.keychainKeyID),
               let key = await keychainSecret(config.keychainKey) else {
             return [AuditItem(id: "b2", title: "Backup key", status: .fail, detail: "Could not read the B2 key from Keychain.")]
@@ -168,8 +171,7 @@ enum Audit {
         let config = Paths.config
         var missing: [String] = []
         if let file = config.passwordFile, !FileManager.default.isReadableFile(atPath: file) { missing.append(file) }
-        let names = (config.passwordFile == nil ? [config.keychainRepoPassword] : []) + [config.keychainKeyID, config.keychainKey]
-        for name in names {
+        for name in config.requiredKeychainItems {
             // Without -w, `security` reports whether the item exists but not its value.
             if await Shell.run("/usr/bin/security", ["find-generic-password", "-s", name]).status != 0 { missing.append(name) }
         }
