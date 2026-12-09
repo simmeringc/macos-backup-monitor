@@ -19,6 +19,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BackupMonitor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns Resources/MenuBarFlame.png "$APP/Contents/Resources/"
+# The backup scripts, launchd jobs and installer ship inside the app, so Schedule can install,
+# update and repair them. VERSION tells the installer which commit they came from.
+cp -R backup "$APP/Contents/Resources/backup"
+rm -rf "$APP/Contents/Resources/backup/tests"
+git describe --always --dirty > "$APP/Contents/Resources/backup/VERSION" 2>/dev/null || print dev > "$APP/Contents/Resources/backup/VERSION"
 # Sign with the local certificate when it is in the keychain: macOS ties privacy permissions
 # (Downloads access, notifications) to the signer, so they survive rebuilds. The certificate is
 # self-signed and need not be trusted; it is found by name and used by its hash. Without it,

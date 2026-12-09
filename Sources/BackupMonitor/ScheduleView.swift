@@ -23,6 +23,7 @@ struct ScheduleView: View {
 
     var body: some View {
         Form {
+            SetupSection()
             Section("Backup Monitor") {
                 Toggle("Open at login", isOn: Binding(
                     get: { openAtLogin },
