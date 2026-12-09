@@ -67,17 +67,15 @@ and Restore writes into a new folder you confirm.
 
 ## Features
 
-| Section | Contents |
-|---|---|
-| Menu bar | A cloud with an upward arrow. A dot means attention: blue is running, orange is warning or late, red is failing. Files that vanish mid-backup count as a warning, with a note |
-| Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
-| Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts, restores. Filter by today, 7 days, 30 days or all time |
-| Snapshots | Every snapshot, and the files that changed since the one before |
-| Restore | Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with a size check, progress and a stop button |
-| Storage | Size in B2, monthly cost estimate, and upload and stored-size history (30 days to all time, by day, week or month). Also today's estimated use against your B2 daily caps, which you enter in the app because B2 has no API for them |
-| Coverage | The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason) or not backed up. It judges against the latest snapshot and the excludes file. When the backup covers the whole home folder, everything counts as backed up unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, each hidden file and folder is marked by what the config mirror copied: all, part (with what was copied) or none |
-| Schedule | Whether the installed scripts and jobs match this version of the app, with Install, Update and Repair. Also Edit Settings, Run Setup Again, the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror and open at login |
-| Security | Live checks: key cannot delete, one bucket and 90-day lifecycle (Backblaze repositories only), Full Disk Access, restic pinned, Keychain and notifications allowed. Tool access rules appear when `~/.claude/settings.json` exists: they check that deny rules keep coding tools from pruning the backups or reading the backup credentials. A standing warning notes that nothing alerts you off the Mac. The monthly data checks and restore tests are listed here too |
+- **Menu bar:** A cloud with an upward arrow. A dot means attention: blue is running, orange is warning or late, red is failing. Files that vanish mid-backup count as a warning, with a note
+- **Overview:** Health, live upload progress, last and next backup, cleanup and integrity check
+- **Activity:** Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts, restores. Filter by today, 7 days, 30 days or all time
+- **Snapshots:** Every snapshot, and the files that changed since the one before
+- **Restore:** Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with a size check, progress and a stop button
+- **Storage:** Size in B2, monthly cost estimate, and upload and stored-size history (30 days to all time, by day, week or month). Also today's estimated use against your B2 daily caps, which you enter in the app because B2 has no API for them
+- **Coverage:** The home folder as a tree: backed up, waiting for first backup, partly backed up, via config mirror, skipped (with the reason) or not backed up. It judges against the latest snapshot and the excludes file. When the backup covers the whole home folder, everything counts as backed up unless the excludes file skips it, and folders with skipped contents show as partly backed up. With a folder list, each hidden file and folder is marked by what the config mirror copied: all, part (with what was copied) or none
+- **Schedule:** Whether the installed scripts and jobs match this version of the app, with Install, Update and Repair. Also Edit Settings, Run Setup Again, the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror and open at login
+- **Security:** Live checks: key cannot delete, one bucket and 90-day lifecycle (Backblaze repositories only), Full Disk Access, restic pinned, Keychain and notifications allowed. Tool access rules appear when `~/.claude/settings.json` exists: they check that deny rules keep coding tools from pruning the backups or reading the backup credentials. A standing warning notes that nothing alerts you off the Mac. The monthly data checks and restore tests are listed here too
 
 Backup alerts are notifications. The scripts call `restic-data-notify`, which opens
 `backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
@@ -162,18 +160,16 @@ each run, and Security reads the B2 key to ask Backblaze what it may do.
 
 ## Architecture
 
-| Piece | Location |
-|---|---|
-| Backup scripts | `backup/bin/restic-data*` in this repository, installed to `~/.local/bin` (described in Schedule) |
-| Settings | `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app. It holds the repository, host name, restic path, Keychain item names, schedule (`BACKUP_INTERVAL_MINUTES`, rendered into the backup job's plist), retention, monthly checks, watchdog limit and config mirror. `backup/examples/config` documents every key. Setup and Edit Settings change only the lines they own and keep the rest, comments included |
-| Config mirror | Optional (`MIRROR_DIR`). `restic-data-configs` copies the hidden files listed in `~/.config/backup-monitor/mirror-rules` into `MIRROR_DIR/home`, dropping the leading dot of each top-level name (`~/.zshrc` is `home/zshrc`). It never touches the names in `MIRROR_KEEP` |
-| Restore test | `restic-data-restore-test`, monthly. It restores a few random unchanged files under `RESTORE_TEST_DIR` and compares them byte for byte |
-| Folders backed up | `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files |
-| What is skipped | See below |
-| Scheduled jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
-| Logs the app reads | `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`) |
-| Repository queries | `restic-data <command> --json --no-lock`, which never blocks a running backup. Restores take restic's shared lock |
-| Secrets | Login Keychain, under the item names set in the settings. The app reads the B2 key only to ask B2 what the key may do |
+- **Backup scripts:** `backup/bin/restic-data*` in this repository, installed to `~/.local/bin` (described in Schedule)
+- **Settings:** `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app. It holds the repository, host name, restic path, Keychain item names, schedule (`BACKUP_INTERVAL_MINUTES`, rendered into the backup job's plist), retention, monthly checks, watchdog limit and config mirror. `backup/examples/config` documents every key. Setup and Edit Settings change only the lines they own and keep the rest, comments included
+- **Config mirror:** Optional (`MIRROR_DIR`). `restic-data-configs` copies the hidden files listed in `~/.config/backup-monitor/mirror-rules` into `MIRROR_DIR/home`, dropping the leading dot of each top-level name (`~/.zshrc` is `home/zshrc`). It never touches the names in `MIRROR_KEEP`
+- **Restore test:** `restic-data-restore-test`, monthly. It restores a few random unchanged files under `RESTORE_TEST_DIR` and compares them byte for byte
+- **Folders backed up:** `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files
+- **What is skipped:** See [What is skipped](#what-is-skipped) below
+- **Scheduled jobs:** `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist`
+- **Logs the app reads:** `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`)
+- **Repository queries:** `restic-data <command> --json --no-lock`, which never blocks a running backup. Restores take restic's shared lock
+- **Secrets:** Login Keychain, under the item names set in the settings. The app reads the B2 key only to ask B2 what the key may do
 
 ### What is skipped
 
@@ -195,7 +191,7 @@ data, Preferences) is otherwise backed up.
   lives only there, such as a clipboard manager's history, is not backed up. Shared
   `Group Containers` still are.
 - **Online-only iCloud files:** skipped with `--exclude-cloud-files`, so they are never downloaded.
-- **Login files tied to this Mac.**
+- **Login files:** files tied to this Mac.
 
 Folders marked with `CACHEDIR.TAG` are skipped too (`--exclude-caches`), along with the restic
 patterns in `~/.config/backup-monitor/excludes` (`backup/examples/excludes` is a starting
@@ -213,11 +209,16 @@ Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from 
 
 | Icon | Meaning |
 |---|---|
-| Cloud, no dot | Healthy: the last backup succeeded and the next is not overdue |
-| Blue dot | A backup is running now |
-| Orange dot | Warning (the last backup was saved but some files could not be read, or vanished while being read), or late (no backup has finished in one and a half intervals, 90 minutes by default) |
-| Red dot | Failing: the last backup failed, or none has succeeded in the longer of the watchdog limit and two intervals |
-| Gray dot | No backups recorded yet |
+| No dot | Healthy: last backup succeeded |
+| Blue dot | Backup running |
+| Orange dot | Warning or late |
+| Red dot | Failing |
+| Gray dot | No backups yet |
+
+Every state shows the cloud. A warning means the last backup was saved but some files could not
+be read, or vanished while being read. Late means no backup has finished in one and a half
+intervals, 90 minutes by default. Failing means the last backup failed, or none has succeeded in
+the longer of the watchdog limit and two intervals.
 
 Click the icon for the last and next backup, the last upload and the destination. **Back Up
 Now** starts the backup job at once, as the schedule would. **Restore Files…** opens Restore.
@@ -244,12 +245,10 @@ a service outside the Mac, such as Healthchecks.io, expect a ping after each bac
 
 ### Scheduled jobs
 
-| When | What |
-|---|---|
-| Every `BACKUP_INTERVAL_MINUTES` (60 by default), counted from when the last run finished, and at login | Mirror the config files (if `MIRROR_DIR` is set), then back up the folders in `backup-paths` |
-| After the first successful backup each day | `forget --prune`: keep every backup for `KEEP_HOURLY`, one a day for `KEEP_DAILY`. Then record the repository size for Storage |
-| After the first successful backup each month | `restic check` of `CHECK_SUBSET` of the data, then the restore test |
-| Every hour | The watchdog, a separate job, so a stopped backup job is still noticed |
+- **Every `BACKUP_INTERVAL_MINUTES` (60 by default), counted from when the last run finished, and at login:** Mirror the config files (if `MIRROR_DIR` is set), then back up the folders in `backup-paths`
+- **After the first successful backup each day:** `forget --prune`: keep every backup for `KEEP_HOURLY`, one a day for `KEEP_DAILY`. Then record the repository size for Storage
+- **After the first successful backup each month:** `restic check` of `CHECK_SUBSET` of the data, then the restore test
+- **Every hour:** The watchdog, a separate job, so a stopped backup job is still noticed
 
 A run that outlasts its interval makes the next one skip (`SKIP previous run still going`). A
 failed check or restore test is retried the next day, not every hour. Full restic output goes to
@@ -257,14 +256,12 @@ failed check or restore test is retried the next day, not every hour. Full resti
 
 ### File locations
 
-| What | Where |
-|---|---|
-| Settings, folder list, skip rules | `~/.config/backup-monitor/` (`config`, `backup-paths`, `excludes`, `mirror-rules`) |
-| Scripts | `~/.local/bin/restic-data*` |
-| Jobs | `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist` |
-| Logs and state | `~/Library/Logs/restic-data/` (`status.log`, `restic-YYYY-MM.log`, `last-success`, `current-run.jsonl`) |
-| Secrets | Login keychain, under the item names in `config` |
-| Files the installer replaced | `~/Library/Application Support/Backup Monitor/replaced/` |
+- **Settings, folder list, skip rules:** `~/.config/backup-monitor/` (`config`, `backup-paths`, `excludes`, `mirror-rules`)
+- **Scripts:** `~/.local/bin/restic-data*`
+- **Jobs:** `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist`
+- **Logs and state:** `~/Library/Logs/restic-data/` (`status.log`, `restic-YYYY-MM.log`, `last-success`, `current-run.jsonl`)
+- **Secrets:** Login keychain, under the item names in `config`
+- **Files the installer replaced:** `~/Library/Application Support/Backup Monitor/replaced/`
 
 ### Commands
 
@@ -336,17 +333,15 @@ the two key items). To delete the backup itself, remove the repository from the 
 
 ### Troubleshooting
 
-| Symptom | Likely cause and fix |
-|---|---|
-| `FAIL exit 1 ... Fatal: unable to open repository` or a key error | The repository, the storage key or the password is wrong or expired. Run `restic-data-config show`, then `restic-data snapshots` for the exact error. Make a new key and update the Keychain item |
-| `WARN ... operation not permitted` or `Backup incomplete` | restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`) |
-| `SKIP previous run still going` for many hours | A run is stuck or a lock is held. Look for a restic process. If there is none, run `restic-data unlock` and kick the job |
-| `repository is already locked` | Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through |
-| The icon is orange: late | The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule) |
-| Schedule says **Older version**, **Missing** or **Not loaded** | Click Update or Repair, or run `backup/install.sh` |
-| No alerts arrive | Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission |
-| A backup fails with a quota or cap message | The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day |
-| Restore fails or stops partway | Check the free space on the destination and the provider's download cap, then run the restore again. A retry goes to a new folder and downloads the files again |
+- **`FAIL exit 1 ... Fatal: unable to open repository` or a key error:** The repository, the storage key or the password is wrong or expired. Run `restic-data-config show`, then `restic-data snapshots` for the exact error. Make a new key and update the Keychain item
+- **`WARN ... operation not permitted` or `Backup incomplete`:** restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`)
+- **`SKIP previous run still going` for many hours:** A run is stuck or a lock is held. Look for a restic process. If there is none, run `restic-data unlock` and kick the job
+- **`repository is already locked`:** Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through
+- **The icon is orange (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
+- **Schedule says Older version, Missing or Not loaded:** Click Update or Repair, or run `backup/install.sh`
+- **No alerts arrive:** Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission
+- **A backup fails with a quota or cap message:** The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day
+- **Restore fails or stops partway:** Check the free space on the destination and the provider's download cap, then run the restore again. A retry goes to a new folder and downloads the files again
 
 ## Development
 
