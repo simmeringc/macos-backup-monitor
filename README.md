@@ -75,15 +75,15 @@ It also shows the backup alerts: the scripts call `restic-data-notify`, which op
 
 Open Backup Monitor. With no settings yet, it opens a setup window that walks through:
 
-1. **Storage**: a Backblaze B2 bucket (endpoint, bucket, optional folder) and an application
+1. **Storage:** a Backblaze B2 bucket (endpoint, bucket, optional folder) and an application
    key, or any other restic repository (a local folder, `sftp:` or `rest:`).
-2. **Password**: create a new repository, or connect to an existing one (moving to a new Mac).
+2. **Password:** create a new repository, or connect to an existing one (moving to a new Mac).
    Suggest Password makes a strong one.
-3. **This Mac**: the host name restic records, defaulting to the Mac's name.
-4. **Folders**: the whole home folder, or chosen folders, and the skip rules.
-5. **Schedule**: how often to back up, how much history to keep, and when the watchdog alerts.
-6. **Full Disk Access**: how to give it to restic.
-7. **Finish**: Set Up tests the connection (or creates the repository), saves the password and
+3. **This Mac:** the host name restic records, defaulting to the Mac's name.
+4. **Folders:** the whole home folder, or chosen folders, and the skip rules.
+5. **Schedule:** how often to back up, how much history to keep, and when the watchdog alerts.
+6. **Full Disk Access:** how to give it to restic.
+7. **Finish:** Set Up tests the connection (or creates the repository), saves the password and
    key in the login keychain, writes the settings, installs the scripts and jobs, and starts
    the first backup with its progress shown. If you turn off **Run the first backup now** on the
    review page, the jobs load without starting one and the first backup runs one interval later.
@@ -318,11 +318,11 @@ scripts and jobs with the installer.
 From the offline copy you need the **restic repository password** and the **B2 master
 application key** (key ID and key), plus the Backblaze account login.
 
-1. **Install restic.** Install Homebrew, then `brew install restic`. Any restic from 0.19 on
+1. **Install restic:** Install Homebrew, then run `brew install restic`. Any restic from 0.19 on
    reads this repository.
-2. **Allow the download.** In the B2 console, under Caps & Alerts, set the daily download cap
+2. **Allow the download:** In the B2 console, under Caps & Alerts, set the daily download cap
    above what you will restore. A cap stops a restore partway.
-3. **Connect to the repository** in a terminal, using the master key for now:
+3. **Connect to the repository:** In a terminal, using the master key for now:
 
    ```sh
    export RESTIC_REPOSITORY="s3:s3.<region>.backblazeb2.com/<bucket>"
@@ -332,7 +332,7 @@ application key** (key ID and key), plus the Backblaze account login.
    restic snapshots
    ```
 
-4. **Restore the home folder.** Snapshots store full paths (`/Users/<name>/...`), so restore
+4. **Restore the home folder:** Snapshots store full paths (`/Users/<name>/...`), so restore
    each folder into place. It resumes if interrupted; run it again with the same command.
 
    ```sh
@@ -345,7 +345,7 @@ application key** (key ID and key), plus the Backblaze account login.
    (`brew bundle --file <mirror>/Brewfile`, then `brew pin restic`), and top-level names in
    `<mirror>/home` have no leading dot: put it back when restoring (`home/zshrc` is
    `~/.zshrc`, `home/config` is `~/.config`; `home/Library` is `~/Library`).
-5. **Make a new backup key** that cannot delete, and store it with the password in Keychain
+5. **Make a new backup key:** One that cannot delete. Store it with the password in Keychain
    (each `security` command asks for the value):
 
    ```sh
@@ -359,11 +359,11 @@ application key** (key ID and key), plus the Backblaze account login.
    Then `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD` so the master key
    leaves the shell, save the new key with your offline copy, and put its name in
    `B2_KEY_NAME`.
-6. **Start the backup.** Clone this repository and run `make install`: it installs the scripts
+6. **Start the backup:** Clone this repository and run `make install`: it installs the scripts
    and loads the jobs with the restored settings. Then give restic (the path the installer
    prints) Full Disk Access in System Settings. The first backup finds the restored files
    already in B2 and uploads almost nothing.
-7. **Reinstall Backup Monitor** from the same clone: `make app`.
+7. **Reinstall Backup Monitor:** From the same clone, run `make app`.
 
 Steps 6 and 7 can also be done in the app instead of the terminal: install it (`make app`, or
 from the disk image), and in setup choose **Connect to an existing repository**, enter the key
