@@ -1,0 +1,21 @@
+# Backup Monitor. Everything here works on a clone; nothing needs Xcode's project files.
+.PHONY: build test app install update status uninstall
+
+build:            ## Compile the app
+	swift build -c release --product BackupMonitor
+
+test:             ## Unit tests and the installer test
+	swift test
+	backup/tests/install-test.sh
+
+app:              ## Build and install ~/Applications/Backup Monitor.app, then open it
+	scripts/build-app.sh
+
+install update:   ## Install or update the backup scripts and launchd jobs
+	backup/install.sh install
+
+status:           ## Show what is installed and whether it matches this copy
+	backup/install.sh status
+
+uninstall:        ## Unload the jobs and remove the scripts (keeps settings, logs and Keychain items)
+	backup/install.sh uninstall
