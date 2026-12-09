@@ -1,0 +1,14 @@
+#!/bin/zsh
+# One-screen backup status: last success, whether a run is going, recent log lines, snapshots.
+source "${0:A:h}/restic-data-config" || exit 1
+last=$(cat "$LOGDIR/last-success" 2>/dev/null)
+if [[ -n "$last" ]]; then
+  print "Last successful backup: $(date -r "$last" '+%a %Y-%m-%d %H:%M') ($(( ($(date +%s) - last) / 60 )) min ago)"
+else
+  print "Last successful backup: none recorded"
+fi
+pgrep -f "$RESTIC_BUSY" >/dev/null && print "A restic run is in progress now."
+print "\nRecent runs:"
+tail -10 "$LOGDIR/status.log" 2>/dev/null || print "  (no status.log yet)"
+print "\nSnapshots:"
+"$BIN_DIR/restic-data" snapshots --compact 2>&1 | tail -6

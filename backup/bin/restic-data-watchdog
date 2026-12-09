@@ -1,0 +1,21 @@
+#!/bin/zsh
+# Hourly check, run by launchd (com.simmeringc.restic-data-watchdog), separate from the backup
+# job so a backup job that stops running still gets noticed. Alerts when the last successful
+# backup is more than WATCHDOG_HOURS old.
+source "${0:A:h}/restic-data-config" || exit 1
+
+last=$(cat "$LOGDIR/last-success" 2>/dev/null || print 0)
+age=$(( ($(date +%s) - last) / 3600 ))
+# Stay quiet while restic is working: the monthly check locks the repository for hours, a large
+# first upload can run longer than the limit, and the nightly forget+prune holds the lock too.
+# A run going for over 12 hours still alerts.
+busy=0
+if pgrep -f "$RESTIC_BUSY" >/dev/null; then
+  started=$(cat "$LOGDIR/last-start" 2>/dev/null || print 0)
+  (( started == 0 || $(date +%s) - started < 43200 )) && busy=1
+fi
+if (( age >= WATCHDOG_HOURS && busy == 0 )); then
+  when=$( (( last > 0 )) && date -r "$last" '+%a %m-%d %H:%M' || print never)
+  print -r -- "$(date '+%Y-%m-%d %H:%M') WARN no successful backup for ${age}h (last: $when)" >> "$LOGDIR/status.log"
+  "$BIN_DIR/restic-data-notify" "No backup in ${age} hours" "Last good backup: $when."
+fi

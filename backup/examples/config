@@ -1,0 +1,53 @@
+# Backup Monitor settings: read by the restic-data scripts and by the app.
+# Lives at ~/.config/backup-monitor/config and is never part of the repository.
+#
+# Plain KEY="value" lines only. The scripts source this file with zsh, but the app reads it
+# without a shell and understands only $HOME and a leading ~ in values. No secrets go here:
+# the repository password and the B2 key are read from Keychain (see the README).
+
+# Where the backup goes. For Backblaze B2 through its S3 API:
+#   s3:s3.<region>.backblazeb2.com/<bucket>
+RESTIC_REPOSITORY="s3:s3.us-west-004.backblazeb2.com/my-backup-bucket"
+
+# The host name restic records in each snapshot. Cleanup and the restore test only look at
+# snapshots with this name, so keep it the same for the life of the repository.
+RESTIC_HOST="my-mac"
+
+# The restic binary. Homebrew on Apple silicon installs it here.
+RESTIC_BIN="/opt/homebrew/bin/restic"
+
+# Keychain items (service names) that hold the secrets, in the login keychain.
+KEYCHAIN_REPO_PASSWORD="restic-data-repo"
+KEYCHAIN_B2_KEY_ID="restic-data-b2-id"
+KEYCHAIN_B2_KEY="restic-data-b2-key"
+# Or read the repository password from a file only you can read, instead of Keychain:
+# RESTIC_PASSWORD_FILE="$HOME/.config/backup-monitor/repository-password"
+
+# Shown in Security: the name of the B2 application key the backup uses, and where you keep an
+# offline copy of the repository password (a password manager, a printed sheet).
+B2_KEY_NAME=""
+PASSWORD_MANAGER=""
+
+# Retention: every hourly snapshot for KEEP_HOURLY, one a day for KEEP_DAILY.
+KEEP_HOURLY="7d"
+KEEP_DAILY="90d"
+
+# Monthly integrity check: how much of the data restic downloads and verifies.
+CHECK_SUBSET="5%"
+
+# Monthly restore test: how many files to restore and compare, from a folder the backup includes
+# that macOS privacy controls do not protect (not Desktop, Documents or Downloads).
+RESTORE_TEST_DIR="$HOME/.config"
+RESTORE_TEST_FILES="3"
+
+# The watchdog alerts when no backup has succeeded for this many hours.
+WATCHDOG_HOURS="3"
+
+# Config mirror (optional): before each backup, copy the files the mirror-rules file lists into
+# this folder, with their top-level dots dropped so nothing there is hidden. Useful when the
+# backup covers a few folders rather than the whole home folder. Leave empty to turn it off.
+MIRROR_DIR=""
+# Names in MIRROR_DIR/home that another tool writes; the mirror never changes or deletes them.
+MIRROR_KEEP=""
+# Also write a Brewfile of everything installed with Homebrew into MIRROR_DIR.
+BREWFILE="yes"

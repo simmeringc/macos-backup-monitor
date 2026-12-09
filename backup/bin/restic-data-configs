@@ -1,0 +1,83 @@
+#!/bin/zsh
+# Mirror this Mac's config files into MIRROR_DIR so the hourly restic backup carries them to B2.
+# Run by restic-data-backup before each backup when MIRROR_DIR is set. Exact mirror: a config
+# removed here is removed from the mirror too (older versions stay restorable from restic
+# snapshots). What gets copied is set by the mirror-rules file next to the settings. With
+# BREWFILE=yes it also writes a Brewfile of everything installed with Homebrew.
+#   restic-data-configs [destination]   (default: MIRROR_DIR)
+#
+# Top-level names in the mirror drop their leading dot so nothing in the mirror is hidden:
+# ~/.zshrc -> home/zshrc, ~/.local/bin -> home/local/bin. Names inside those folders keep their
+# dots. On restore, put the dot back on each top-level name. Names listed in MIRROR_KEEP are
+# written into home/ by something else and are never changed or deleted here.
+
+# An unset or empty HOME would mirror / (or nothing) over the copy.
+[[ -n "$HOME" && "$HOME" != / && -d "$HOME" ]] || { print -u2 "restic-data-configs: HOME is not set"; exit 1; }
+source "${0:A:h}/restic-data-config" || exit 1
+DEST="${1:-$MIRROR_DIR}"
+[[ -n "$DEST" ]] || { print -u2 "restic-data-configs: MIRROR_DIR is not set"; exit 1; }
+[[ -r "$MIRROR_RULES" ]] || { print -u2 -r -- "restic-data-configs: no rules at ${MIRROR_RULES/#$HOME/~}"; exit 1; }
+
+# One rsync rule per line: "+ pattern" includes, "- pattern" excludes; # starts a comment.
+RULES=()
+while IFS= read -r rule || [[ -n "$rule" ]]; do
+  rule=${rule%$'\r'}
+  case "$rule" in
+    ''|'#'*) ;;
+    '+ '?*) RULES+=("--include=${rule#+ }") ;;
+    '- '?*) RULES+=("--exclude=${rule#- }") ;;
+    *) print -u2 -r -- "restic-data-configs: cannot read the rule \"$rule\" in ${MIRROR_RULES/#$HOME/~}"; exit 1 ;;
+  esac
+done < "$MIRROR_RULES"
+(( ${#RULES} > 0 )) || { print -u2 -r -- "restic-data-configs: ${MIRROR_RULES/#$HOME/~} has no rules"; exit 1; }
+mkdir -p "$DEST/home" || exit $?
+
+# rsync cannot rename, so copy into a private staging folder outside the mirror and outside every
+# backed-up folder, drop the dots there, then mirror the result into place.
+STAGE=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/restic-data-configs.XXXXXX") || exit $?
+trap '[[ -n "$STAGE" && -d "$STAGE" ]] && /bin/rm -rf -- "$STAGE"' EXIT
+# zsh skips the EXIT trap when killed by a signal (launchd sends TERM at logout); exit instead.
+trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+
+# --link-dest hard-links unchanged files from home instead of copying them (same volume), so
+# staging costs almost nothing; the second pass still writes real copies into the mirror.
+# Sockets are never copied; anything no rule includes is left out.
+/usr/bin/rsync -a --delete --delete-excluded --prune-empty-dirs --link-dest="$HOME" \
+  --exclude='*.sock' "${RULES[@]}" --exclude='.DS_Store' --exclude='*' \
+  "$HOME/" "$STAGE/"
+rc=$?
+# 24: a file vanished while being copied (a log rotating); everything else was staged.
+(( rc == 0 || rc == 24 )) || exit $rc
+# Without anything staged, home was not read, and mirroring the empty result would delete the copy.
+staged=("$STAGE"/*(DN))
+(( ${#staged} > 0 )) || { print -u2 "restic-data-configs: nothing staged from $HOME; mirror not updated"; exit 1; }
+
+# Drop the leading dot from each top-level name. A name that would land on another item, or on
+# a name kept for something else, stops the run before the mirror changes: skipping it would
+# make the mirror delete the copy it already has.
+# Names are compared without case, as APFS does. Backup Monitor reads the same list.
+reserved=(library ${(L)=MIRROR_KEEP})
+for item in "$STAGE"/.*(N); do
+  name=${item:t}; plain=${name#.}
+  if [[ -z "$plain" || "$plain" == .* || -e "$STAGE/$plain" || -L "$STAGE/$plain" || ${reserved[(Ie)${(L)plain}]} -gt 0 ]]; then
+    print -u2 -r -- "restic-data-configs: ~/$name would be mirrored as home/$plain, which is taken; mirror not updated"
+    exit 1
+  fi
+  /bin/mv -- "$item" "$STAGE/$plain" || exit $?
+done
+
+# Exact mirror into place. Never pass --delete-excluded here: macOS rsync (openrsync) then
+# deletes protected folders too. Each MIRROR_KEEP name is both protected and excluded so neither
+# rule alone keeps it safe.
+KEEP=()
+for name in ${=MIRROR_KEEP}; do KEEP+=("--filter=P /$name/" "--exclude=/$name/"); done
+/usr/bin/rsync -a --delete "${KEEP[@]}" "$STAGE/" "$DEST/home/" || exit $?
+
+if [[ "$BREWFILE" == yes ]]; then
+  brew=${BREW_BIN:-/opt/homebrew/bin/brew}
+  [[ -x "$brew" ]] || brew=/usr/local/bin/brew
+  if [[ -x "$brew" ]]; then
+    "$brew" bundle dump --file="$DEST/Brewfile" --force --quiet >/dev/null || exit $?
+  fi
+fi
+exit 0

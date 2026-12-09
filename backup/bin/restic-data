@@ -1,0 +1,15 @@
+#!/bin/zsh
+# restic against the repository in Backup Monitor's settings. Every script and the app go
+# through it. Secrets never pass as arguments or sit in the settings file:
+#   repository password  Keychain item KEYCHAIN_REPO_PASSWORD, or the file RESTIC_PASSWORD_FILE
+#   B2 key ID and key    Keychain items KEYCHAIN_B2_KEY_ID and KEYCHAIN_B2_KEY
+source "${0:A:h}/restic-data-config" || exit 1
+export RESTIC_REPOSITORY
+if [[ -n "$RESTIC_PASSWORD_FILE" ]]; then
+  export RESTIC_PASSWORD_FILE
+else
+  export RESTIC_PASSWORD_COMMAND="/usr/bin/security find-generic-password -s $KEYCHAIN_REPO_PASSWORD -w"
+fi
+export AWS_ACCESS_KEY_ID="$(/usr/bin/security find-generic-password -s "$KEYCHAIN_B2_KEY_ID" -w)" || exit 1
+export AWS_SECRET_ACCESS_KEY="$(/usr/bin/security find-generic-password -s "$KEYCHAIN_B2_KEY" -w)" || exit 1
+exec "$RESTIC_BIN" "$@"

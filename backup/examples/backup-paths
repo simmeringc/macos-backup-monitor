@@ -1,0 +1,3 @@
+# Folders the hourly restic backup covers, one per line, relative to the home folder.
+# "." is the whole home folder. What the backup skips lives in the excludes file next to this one.
+.

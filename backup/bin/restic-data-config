@@ -1,0 +1,62 @@
+#!/bin/zsh
+# Backup Monitor's settings, loaded by every restic-data script from
+# ~/.config/backup-monitor/config (or $BACKUP_MONITOR_CONFIG_DIR/config). Backup Monitor reads
+# the same file. Run this script on its own to print the settings in effect; it never prints a
+# secret.
+#
+# The config file is zsh, but keep it to plain KEY="value" lines: the app reads it without a
+# shell and understands only $HOME and a leading ~ in values.
+
+BM_CONFIG_DIR="${BACKUP_MONITOR_CONFIG_DIR:-$HOME/.config/backup-monitor}"
+BM_CONFIG="$BM_CONFIG_DIR/config"
+if [[ ! -r "$BM_CONFIG" ]]; then
+  print -u2 -r -- "restic-data: no settings at ${BM_CONFIG/#$HOME/~}; run the Backup Monitor installer"
+  return 1 2>/dev/null || exit 1
+fi
+source "$BM_CONFIG" || { return 1 2>/dev/null || exit 1; }
+
+# Defaults for anything the config leaves out.
+: ${RESTIC_BIN:=/opt/homebrew/bin/restic}
+: ${RESTIC_HOST:=${HOST%%.*}}
+: ${KEYCHAIN_REPO_PASSWORD:=restic-data-repo}
+: ${KEYCHAIN_B2_KEY_ID:=restic-data-b2-id}
+: ${KEYCHAIN_B2_KEY:=restic-data-b2-key}
+: ${KEEP_HOURLY:=7d}
+: ${KEEP_DAILY:=90d}
+: ${CHECK_SUBSET:=5%}
+: ${RESTORE_TEST_DIR:=$HOME/.config}
+: ${RESTORE_TEST_FILES:=3}
+: ${WATCHDOG_HOURS:=3}
+: ${BREWFILE:=yes}
+
+# Fixed locations, shared with the app.
+BIN_DIR="${${(%):-%x}:A:h}"
+LOGDIR="$HOME/Library/Logs/restic-data"
+PATHS_FILE="$BM_CONFIG_DIR/backup-paths"
+EXCLUDES="$BM_CONFIG_DIR/excludes"
+MIRROR_RULES="$BM_CONFIG_DIR/mirror-rules"
+# restic's own commands, as pgrep sees them: used to tell whether a run is going.
+RESTIC_BUSY="^$RESTIC_BIN (backup|forget|prune|check)"
+
+if [[ "$ZSH_EVAL_CONTEXT" == toplevel ]]; then
+  show() { printf '%-22s %s\n' "$1" "${2//$HOME/~}"; }
+  show "Settings" "$BM_CONFIG"
+  show "Repository" "$RESTIC_REPOSITORY"
+  show "Host name" "$RESTIC_HOST"
+  show "restic" "$RESTIC_BIN"
+  if [[ -n "$RESTIC_PASSWORD_FILE" ]]; then
+    show "Repository password" "file $RESTIC_PASSWORD_FILE"
+  else
+    show "Repository password" "Keychain item $KEYCHAIN_REPO_PASSWORD"
+  fi
+  show "B2 key" "Keychain items $KEYCHAIN_B2_KEY_ID, $KEYCHAIN_B2_KEY"
+  show "Keep" "hourly for $KEEP_HOURLY, daily for $KEEP_DAILY"
+  show "Monthly check" "$CHECK_SUBSET of the data"
+  show "Restore test" "$RESTORE_TEST_FILES files under $RESTORE_TEST_DIR"
+  show "Watchdog" "alerts after $WATCHDOG_HOURS hours without a backup"
+  show "Config mirror" "${MIRROR_DIR:-off}"
+  show "Folders" "$PATHS_FILE"
+  show "Skip rules" "$EXCLUDES"
+  show "Logs" "$LOGDIR"
+fi
+return 0 2>/dev/null || exit 0

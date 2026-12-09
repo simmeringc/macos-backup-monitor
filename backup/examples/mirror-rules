@@ -1,0 +1,30 @@
+# What the config mirror (restic-data-configs) copies, relative to the home folder.
+# One rsync rule per line: "+ pattern" copies, "- pattern" leaves out. The first rule that
+# matches wins, and anything no rule copies is left out. A folder must be copied ("+ /.ssh/")
+# before rules for what is inside it apply. "***" is the folder and everything in it.
+# Sockets and .DS_Store files are never copied.
+
+# Shell settings and history
++ /.zshrc
++ /.zprofile
++ /.zsh_history
++ /.gitconfig
+
+# SSH client settings, never the keys
++ /.ssh/
++ /.ssh/config
+- /.ssh/*
+
+# App and tool settings
++ /.config/***
+
+# The backup scripts and everything else in ~/.local/bin
++ /.local/
++ /.local/bin/***
+- /.local/*
+
+# launchd jobs and fonts
++ /Library/
++ /Library/LaunchAgents/***
++ /Library/Fonts/***
+- /Library/*

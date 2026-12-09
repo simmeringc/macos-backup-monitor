@@ -1,0 +1,178 @@
+#!/bin/zsh
+# Hourly restic backup of the folders in backup-paths (minus the excludes file), run by launchd
+# (com.simmeringc.restic-data-backup). Also runs at login, so a backup interrupted by a reboot
+# resumes on its own. When MIRROR_DIR is set, each run first mirrors config files there
+# (restic-data-configs). Once a day: forget + prune (KEEP_HOURLY, KEEP_DAILY). Once a month: check
+# CHECK_SUBSET of the data, then a restore test (restic-data-restore-test: restores a few random
+# files and compares them).
+#
+# status.log gets one line per event, read by Backup Monitor's Activity:
+#   START backup home                           a run began (no matching result = interrupted);
+#                                       "START backup <n> folders" when backup-paths lists folders
+#   OK    config mirror <n> files
+#   OK    snapshot <id>  <n> new, <n> changed  +<bytes> bytes  <s>s
+#   OK    snapshot <id>  ...  "<n> files vanished while being read"   deleted mid-backup (a download
+#                                       finishing, an app saving); everything that still exists was saved
+#   WARN  snapshot <id>  ...  "<n> files unreadable: <first reason>"   saved, but some files were skipped
+#   FAIL  exit <code>  no snapshot  "<error>"
+#   OK    forget+prune  removed <n> snapshots  <s>s
+#   OK    repository size <bytes> bytes      once a day, after cleanup
+#   OK    check 5%  <s>s
+#   OK    restore test  <n> files matched  <bytes> bytes  <s>s   (written by restic-data-restore-test)
+#   SKIP  previous run still going
+# Full restic output goes to restic-YYYY-MM.log. Alerts go through restic-data-notify.
+
+source "${0:A:h}/restic-data-config" || exit 1
+STATUS="$LOGDIR/status.log"
+FULL="$LOGDIR/restic-$(date +%Y-%m).log"
+LOCK="$LOGDIR/.running"
+RESTIC="$BIN_DIR/restic-data"
+mkdir -p "$LOGDIR"
+# launchd starts the next run an hour after this one exits, so record when it exits (even a skip).
+trap 'date +%s > "$LOGDIR/last-finish"' EXIT
+
+notify() { "$BIN_DIR/restic-data-notify" "$1" "$2"; }   # notify <subtitle> <message>
+lastgood() { [[ -f "$LOGDIR/last-success" ]] && date -r "$(cat "$LOGDIR/last-success")" '+%a %-m/%-d %H:%M' || print never; }
+line() { print -r -- "$(date '+%Y-%m-%d %H:%M') $*" >> "$STATUS"; }
+header() { print -r -- "===== $(date '+%Y-%m-%d %H:%M:%S') $1" >> "$FULL"; }
+
+# One run at a time. A run that outlasts the hour makes the next one skip.
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if pgrep -f "$RESTIC_BUSY" >/dev/null; then line "SKIP previous run still going"; exit 0; fi
+  rmdir "$LOCK" 2>/dev/null; mkdir "$LOCK" || exit 1
+fi
+trap 'rmdir "$LOCK" 2>/dev/null; date +%s > "$LOGDIR/last-finish"' EXIT
+
+# What gets backed up: one folder per line in the shared paths file (also read by Backup Monitor),
+# relative to the home folder. "." is the whole home folder.
+PATHS=()
+while IFS= read -r entry; do
+  [[ -z "$entry" || "$entry" == \#* ]] && continue
+  if [[ "$entry" == "." ]]; then PATHS+=("$HOME"); else PATHS+=("$HOME/$entry"); fi
+done < "$PATHS_FILE"
+if (( ${#PATHS} == 0 )); then
+  line "FAIL exit 2  no snapshot  \"no folders listed in $PATHS_FILE\""
+  notify "Backup failed" "No folders are listed in ${PATHS_FILE/#$HOME/~}."
+  exit 2
+fi
+
+start=$(date +%s)
+print -r -- "$start" > "$LOGDIR/last-start"
+if [[ "${PATHS[*]}" == "$HOME" ]]; then line "START backup home"; else line "START backup ${#PATHS} folders"; fi
+
+# Config files first, so this run's backup carries the fresh copy. A failure is reported
+# but does not stop the backup.
+if [[ -n "$MIRROR_DIR" ]]; then
+  header "config mirror"
+  if "$BIN_DIR/restic-data-configs" >> "$FULL" 2>&1; then
+    mirrored=$(/usr/bin/find "$MIRROR_DIR" -type f | wc -l | tr -d ' ')
+    line "OK   config mirror $mirrored files"
+  else
+    line "FAIL config mirror  \"see ${FULL:t}\""
+    notify "Config copy failed" "Config files were not mirrored into ${MIRROR_DIR/#$HOME/~}. Details in ${FULL:t}."
+  fi
+fi
+
+# Live progress for Backup Monitor: restic writes a JSON status line every 5 s.
+header "backup"
+# iCloud and other online-only files stay in the cloud: reading them would download them.
+EXCLUDE_ARGS=(--exclude-caches --exclude-cloud-files)
+[[ -f "$EXCLUDES" ]] && EXCLUDE_ARGS+=(--exclude-file "$EXCLUDES")
+# restic writes progress to stdout and per-file errors to stderr; both are kept for the counts below.
+# --group-by host: the parent snapshot (used to skip unchanged files) is this Mac's latest one, even
+# if the folder list changed. Same grouping as forget below. Without it, a changed list rereads every file.
+RESTIC_PROGRESS_FPS=0.2 /usr/bin/caffeinate -i "$RESTIC" backup "${PATHS[@]}" "${EXCLUDE_ARGS[@]}" --host "$RESTIC_HOST" --group-by host --json > "$LOGDIR/current-run.jsonl" 2>"$LOGDIR/current-errors.jsonl"
+rc=$?
+out=$(<"$LOGDIR/current-run.jsonl")
+errout=$(<"$LOGDIR/current-errors.jsonl")
+print -r -- "$out" | grep -v '"message_type":"status"' >> "$FULL"
+print -r -- "$errout" >> "$FULL"
+# Per-file errors: files deleted mid-backup ("no such file or directory") are harmless; the rest are not.
+errors=$(print -r -- "$out"$'\n'"$errout" | grep '"message_type":"error"')
+total=$(print -r -- "$errors" | grep -c '"message_type":"error"')
+vanished=$(print -r -- "$errors" | grep -c 'no such file or directory')
+# Only macOS privacy blocks ("operation not permitted") are fixed by Full Disk Access; a plain
+# "permission denied" is a file whose own permissions shut everyone out.
+denied=$(print -r -- "$errors" | grep -ci 'operation not permitted')
+# A privacy error goes first so the logged reason (which Backup Monitor's Security tab reads) shows it.
+# A long reason keeps its end, where restic puts the error kind ("operation not permitted"); jq
+# counts characters, not bytes, so the cut never splits a UTF-8 character.
+first=$( { print -r -- "$errors" | grep -i 'operation not permitted'; print -r -- "$errors" | grep -vi 'operation not permitted' | grep -v 'no such file or directory'; } | head -1 | /usr/bin/jq -r --arg home "$HOME" \
+  '(.error.message // empty) | split($home) | join("~") | gsub("[\r\n]"; " ") | if length > 160 then "…" + .[-159:] else . end' 2>/dev/null)
+dur=$(( $(date +%s) - start ))
+# Bytes actually uploaded (after compression), the same number Snapshots shows.
+sum=$(print -r -- "$out" | grep '"message_type":"summary"' | /usr/bin/jq -r \
+  '"snapshot \(.snapshot_id[0:8])  \(.files_new) new, \(.files_changed) changed  +\(.data_added_packed) bytes"' 2>/dev/null)
+err=$(print -r -- "$out"$'\n'"$errout" | grep -E '"message_type":"(error|exit_error)"' | tail -1 | /usr/bin/jq -r '.message // .error.message' 2>/dev/null)
+
+if (( rc == 0 )); then
+  line "OK   $sum  ${dur}s"
+  date +%s > "$LOGDIR/last-success"
+elif (( rc == 3 )) && (( total > 0 && vanished == total )); then
+  # Only files deleted while restic read them: the snapshot holds everything that still exists.
+  line "OK   $sum  ${dur}s  \"$vanished file$( (( vanished == 1 )) || print s) vanished while being read\""
+  date +%s > "$LOGDIR/last-success"
+elif (( rc == 3 )); then
+  # Snapshot saved, but some files could not be read.
+  unreadable=$(( total - vanished ))
+  if (( unreadable == 1 )); then files="1 file"; elif (( unreadable > 1 )); then files="$unreadable files"; else files="Some files"; fi
+  line "WARN $sum  ${dur}s  \"$files unreadable: ${first:-see ${FULL:t}}\""
+  date +%s > "$LOGDIR/last-success"
+  if (( denied > 0 )); then
+    notify "Backup incomplete" "$files could not be read (permission denied). Re-grant Full Disk Access to restic."
+  else
+    notify "Backup incomplete" "$files could not be read: ${first:-details in ${FULL:t}}"
+  fi
+else
+  line "FAIL exit $rc  no snapshot  \"${err:-see ${FULL:t}}\""
+  notify "Backup failed" "${err:-Unknown error (exit $rc)}. Last good backup: $(lastgood)."
+  exit $rc
+fi
+
+# Daily: forget old snapshots and prune.
+today=$(date +%Y-%m-%d)
+if [[ "$(cat "$LOGDIR/last-prune" 2>/dev/null)" != "$today" ]]; then
+  header "forget"
+  t0=$(date +%s)
+  result=$(/usr/bin/caffeinate -i "$RESTIC" forget --host "$RESTIC_HOST" --group-by host \
+    --keep-within-hourly "$KEEP_HOURLY" --keep-within-daily "$KEEP_DAILY" --prune 2>&1)
+  frc=$?
+  print -r -- "$result" >> "$FULL"
+  removed=$(print -r -- "$result" | grep -oE 'remove [0-9]+ snapshots' | awk '{s+=$2} END {print s+0}')
+  if (( frc == 0 )); then
+    print -r -- "$today" > "$LOGDIR/last-prune"; line "OK   forget+prune  removed $removed snapshots  $(( $(date +%s) - t0 ))s"
+    # Daily record of what the repository holds in B2, for Backup Monitor's growth chart.
+    size=$("$RESTIC" stats --mode raw-data --json --no-lock 2>/dev/null | /usr/bin/jq -r '.total_size // empty')
+    [[ -n "$size" ]] && line "OK   repository size $size bytes"
+  else
+    line "FAIL forget+prune  \"see ${FULL:t}\""; notify "Cleanup failed" "Old snapshots were not removed. Details in ${FULL:t}."
+  fi
+fi
+
+# Monthly: download part of the repository and verify it. A failed check is retried the next day,
+# not every hour: each attempt downloads the whole subset and counts against the B2 download cap.
+month=$(date +%Y-%m)
+if [[ "$(cat "$LOGDIR/last-check" 2>/dev/null)" != "$month" && "$(cat "$LOGDIR/check-attempt" 2>/dev/null)" != "$today" ]]; then
+  header "check"
+  print -r -- "$today" > "$LOGDIR/check-attempt"
+  t0=$(date +%s)
+  if /usr/bin/caffeinate -i "$RESTIC" check --retry-lock=60m --read-data-subset="$CHECK_SUBSET" >> "$FULL" 2>&1; then
+    print -r -- "$month" > "$LOGDIR/last-check"; line "OK   check $CHECK_SUBSET  $(( $(date +%s) - t0 ))s"
+  else
+    line "FAIL check $CHECK_SUBSET  \"see ${FULL:t}\""; notify "Backup check failed" "Backup data in B2 may be damaged. Details in ${FULL:t}."
+  fi
+fi
+
+# Monthly: restore a few random files and compare them with the originals. A test that could
+# not run (B2 unreachable, lock held) is retried the next day, not every hour.
+if [[ "$(cat "$LOGDIR/last-restore-test" 2>/dev/null)" != "$month" && "$(cat "$LOGDIR/restore-test-attempt" 2>/dev/null)" != "$today" ]]; then
+  header "restore test"
+  print -r -- "$today" > "$LOGDIR/restore-test-attempt"
+  "$BIN_DIR/restic-data-restore-test"
+  # Matched (0) or mismatched (1, already alerted): done for the month.
+  (( $? <= 1 )) && print -r -- "$month" > "$LOGDIR/last-restore-test"
+fi
+
+# Keep 6 months of full logs.
+/usr/bin/find "$LOGDIR" -name 'restic-20??-??.log' -mtime +190 -delete
+exit 0

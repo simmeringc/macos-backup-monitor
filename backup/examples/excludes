@@ -1,0 +1,129 @@
+# What the backup skips, read by restic-data-backup (--exclude-file) and by Backup Monitor's
+# Coverage tab. Lives at ~/.config/backup-monitor/excludes.
+#
+# The hourly job backs up the folders in backup-paths with --exclude-caches (folders a build tool
+# marks with CACHEDIR.TAG), --exclude-cloud-files (iCloud and other online-only placeholders are
+# not downloaded) and this file. These rules keep everything except caches (including rebuildable
+# tool output), logs (including crash dumps), Trash, sockets and temporary files, system indexes,
+# indexes and caches an app rebuilds, macOS prediction and usage data, system files no app may
+# read, and login files tied to this Mac.
+#
+# restic expands $HOME itself. Rules apply in order: a later "!" line puts back something an
+# earlier line skipped, but only when the folder above it is not skipped. A pattern matches the
+# path and everything inside it. "**" spans any number of folders.
+#
+# Coverage shows the "# Skipped: ..." line at the top of each block as the reason for what that
+# block skips. A blank line ends the block.
+
+# Skipped: tool output (a cache of the project's files)
+$HOME/**/node_modules
+$HOME/**/bower_components
+$HOME/**/.venv
+$HOME/**/venv
+$HOME/**/__pycache__
+$HOME/**/.pytest_cache
+$HOME/**/.mypy_cache
+$HOME/**/.ruff_cache
+$HOME/**/.tox
+$HOME/**/.next
+$HOME/**/.nuxt
+$HOME/**/.svelte-kit
+$HOME/**/.parcel-cache
+$HOME/**/.turbo
+$HOME/**/.angular
+$HOME/**/.gradle
+$HOME/**/DerivedData
+$HOME/**/.dart_tool
+# App bundles and installed editor extensions are never trimmed: put back anything above inside them
+!$HOME/Applications
+!$HOME/.vscode/extensions
+
+# Skipped: cache, rebuilt automatically
+$HOME/.cache
+$HOME/.zcompdump*
+$HOME/.oh-my-zsh/cache
+$HOME/.swiftpm/cache
+# ~/Library/Caches, app containers' Library/Caches, and the caches apps keep in their data
+$HOME/Library/**/Caches
+$HOME/Library/**/caches
+$HOME/Library/**/Cache
+$HOME/Library/**/cache
+$HOME/Library/**/Code Cache
+$HOME/Library/**/GPUCache
+$HOME/Library/**/ShaderCache
+$HOME/Library/**/GrShaderCache
+$HOME/Library/**/DawnCache
+$HOME/Library/**/DawnWebGPUCache
+$HOME/Library/**/DawnGraphiteCache
+$HOME/Library/**/GraphiteDawnCache
+$HOME/Library/**/CachedData
+$HOME/Library/**/CachedExtensionVSIXs
+$HOME/Library/**/CachedProfilesData
+$HOME/Library/**/CacheStorage
+$HOME/Library/**/ScriptCache
+$HOME/Library/**/crx_cache
+$HOME/Library/**/v8-code-cache
+$HOME/Library/**/icon_cache
+$HOME/Library/**/link-preview-cache
+$HOME/Library/**/attachment-image-cache
+$HOME/Library/**/plugin-logo-cache
+
+# Skipped: logs
+$HOME/Library/Logs/*
+# The backup's own history stays in, so Activity survives a lost Mac
+!$HOME/Library/Logs/restic-data
+$HOME/Library/Logs/restic-data/current-*.jsonl
+$HOME/Library/**/Crashpad
+
+# Skipped: Trash
+$HOME/.Trash
+
+# Skipped: system index, rebuilt by macOS
+$HOME/Library/Metadata/CoreSpotlight
+$HOME/Library/Biome
+
+# Skipped: system file no app may read (mode 000 or locked by macOS), fails every run
+$HOME/Library/Application Support/FileProvider/*/wharf/tombstone
+$HOME/Library/Group Containers/group.com.apple.secure-control-center-preferences
+
+# Skipped: Claude desktop's VM disk image, rebuilt by the app and churns every run
+$HOME/Library/Application Support/Claude/vm_bundles
+
+# Skipped: socket or temporary file
+$HOME/**/*.sock
+
+# Skipped: login file tied to this Mac, log in again on a new one
+$HOME/.b2_account_info
+
+# Skipped: index or cache rebuilt by its app
+$HOME/Library/Mail/V*/MailData/Envelope Index*
+$HOME/Library/Mail/V*/MailData/RemoteContentURLCache
+$HOME/Library/Shortcuts/ToolKit
+$HOME/Library/Application Support/Google/Chrome/Safe Browsing
+$HOME/Library/IdentityServices/ids-query.db*
+
+# Skipped: system prediction and usage data, rebuilt by macOS
+$HOME/Library/DuetExpertCenter
+$HOME/Library/Application Support/Knowledge
+$HOME/Library/Daemon Containers/*/Data/ActionTranscript
+$HOME/Library/**/Saved Application State
+$HOME/Library/PersonalizationPortrait
+$HOME/Library/Daemon Containers/*/Data/com.apple.milod
+
+# Skipped: search index or metrics database rebuilt by its app
+$HOME/Pictures/Photos Library.photoslibrary/database/search
+$HOME/Library/Application Support/Google/Chrome/segmentation_platform
+$HOME/Pictures/Photos Library.photoslibrary/private/com.apple.mediaanalysisd
+$HOME/Library/Photos/Libraries/*.photoslibrary/private/com.apple.mediaanalysisd
+
+# Skipped: System Settings cache, rebuilt by macOS
+$HOME/Library/Group Containers/com.apple.systempreferences.cache
+
+# Skipped: app sandbox folders, mostly temp files and caches; their folder attributes made restic re-upload ~300 MB every hour
+$HOME/Library/Containers
+
+# Skipped: macOS system search index (HybridSearch), rebuilt by macOS; rewrote ~850 MB per run
+$HOME/Library/Daemon Containers/*/Data/Library/HybridSearch
+
+# Skipped: Photos thumbnail and analysis caches, rebuilt by Photos
+$HOME/Pictures/Photos Library.photoslibrary/resources/caches
