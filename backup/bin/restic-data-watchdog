@@ -7,16 +7,17 @@ source "${0:A:h}/restic-data-config" || exit 1
 now=$(date +%s)
 last=$(cat "$LOGDIR/last-success" 2>/dev/null)
 [[ $last == <-> ]] || last=0
+(( last > now )) && last=$now   # a clock that was wrong when the backup wrote it
 if (( last > 0 )); then
   rm -f "$LOGDIR/watchdog-first-seen"
   age=$(( (now - last) / 3600 ))
 else
   # No backup has ever succeeded (a fresh install, or the first backup has not finished). Count
   # from the first time the watchdog looked, so setup does not alert with an age measured from 1970.
-  # A first-seen file that is not a plain past timestamp is started again.
+  # A first-seen file that is not a plain recent past timestamp is started again.
   mkdir -p "$LOGDIR"
   first=$(cat "$LOGDIR/watchdog-first-seen" 2>/dev/null)
-  if [[ $first != <-> ]] || (( first > now )); then
+  if [[ $first != <-> ]] || (( first > now || first < now - 366 * 86400 )); then
     first=$now
     print -r -- "$now" > "$LOGDIR/watchdog-first-seen"
   fi
@@ -28,6 +29,7 @@ fi
 busy=0
 if pgrep -f "$RESTIC_BUSY" >/dev/null; then
   started=$(cat "$LOGDIR/last-start" 2>/dev/null || print 0)
+  (( started > now )) && started=$now
   (( started == 0 || $(date +%s) - started < 43200 )) && busy=1
 fi
 if (( age >= WATCHDOG_HOURS && busy == 0 )); then

@@ -48,7 +48,7 @@ watch
 ok "alerts for an old last success, stays quiet after a fresh one"
 
 # A damaged first-seen file starts counting again; it never alerts with a nonsense age or stops the watchdog.
-for bad in abc 12x '' $(( now + 99999 )); do
+for bad in abc 12x '' 0 17914 $(( now - 400 * 86400 )) $(( now + 99999 )); do
   rm -f "$LOG/last-success"; print -r -- "$bad" > "$LOG/watchdog-first-seen"
   watch || fail "the watchdog failed on a first-seen file containing '$bad'"
   [[ ! -s $CALLS ]] || fail "alerted on a first-seen file containing '$bad': $(<$CALLS)"
@@ -58,6 +58,10 @@ done
 print -r -- 12x > "$LOG/last-success"; rm -f "$LOG/watchdog-first-seen"
 watch || fail "the watchdog failed on a damaged last-success"
 [[ ! -s $CALLS ]] || fail "alerted on a damaged last-success: $(<$CALLS)"
+# A last-success from the future (a clock that was wrong) counts as now: fresh, so quiet.
+print $(( now + 30 * 86400 )) > "$LOG/last-success"
+watch || fail "the watchdog failed on a last-success from the future"
+[[ ! -s $CALLS ]] || fail "alerted on a last-success from the future: $(<$CALLS)"
 # After a successful backup the first-seen file is dropped, so a later loss of last-success starts fresh.
 print $now > "$LOG/watchdog-first-seen"; print $now > "$LOG/last-success"
 watch
