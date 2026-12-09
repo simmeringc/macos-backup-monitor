@@ -156,7 +156,7 @@ private struct IconLegend: View {
         (.healthy, "No dot", "Healthy: the last backup succeeded within 90 minutes."),
         (.running, "Blue", "A backup is running right now."),
         (.warning, "Orange", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
-        (.late, "Orange", "Late: the last successful backup was 1.5 to 3 hours ago."),
+        (.late, "Yellow", "Late: the last successful backup was 1.5 to 3 hours ago."),
         (.failing, "Red", "Failing: the last backup failed, or none succeeded in over 3 hours."),
         (.unknown, "Gray", "No backups recorded yet."),
     ]

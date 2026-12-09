@@ -128,7 +128,7 @@ final class BackupModel {
     }
 
     /// Failing (red) once the watchdog would alert (3 hours by default) or when the last run
-    /// failed; late (orange) after one and a half intervals between backups, even if the last run
+    /// failed; late (yellow) after one and a half intervals between backups, even if the last run
     /// also had warnings, so an overdue backup is never hidden; otherwise warning (orange) when the
     /// last run was saved but couldn't read some files or lost files that vanished mid-backup.
     nonisolated static func health(isBackingUp: Bool, lastBackupRun: RunRecord?, lastSuccess: Date?, hasRuns: Bool,

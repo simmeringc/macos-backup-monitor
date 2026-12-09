@@ -27,7 +27,8 @@ extension BackupModel.Health {
         switch self {
         case .healthy: .green
         case .running: .blue
-        case .warning, .late: .orange
+        case .warning: .orange
+        case .late: .yellow
         case .failing: .red
         case .unknown: .secondary
         }

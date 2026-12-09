@@ -79,9 +79,15 @@ enum SnapshotRunner {
                 }
             }
             let states: [BackupModel.Health] = [.healthy, .running, .warning, .late, .failing, .unknown]
-            let icons = HStack(spacing: 18) {
+            let labels: [BackupModel.Health: String] = [
+                .healthy: "Healthy", .running: "Running", .warning: "Warning", .late: "Late", .failing: "Failing", .unknown: "Unknown"
+            ]
+            let icons = HStack(alignment: .top, spacing: 18) {
                 ForEach(states, id: \.self) { state in
-                    Image(nsImage: MenuBarIcon.image(for: state)).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: 64)
+                    VStack(spacing: 10) {
+                        Image(nsImage: MenuBarIcon.image(for: state)).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: 64)
+                        Text(labels[state] ?? "").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(14)
