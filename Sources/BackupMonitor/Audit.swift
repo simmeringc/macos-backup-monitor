@@ -15,7 +15,9 @@ struct AuditItem: Identifiable {
 enum Audit {
     static func run(lastBackup: RunRecord?, latestSnapshot: Snapshot?) async -> [AuditItem] {
         async let key = b2Checks()
-        async let pinned = Shell.run("/opt/homebrew/bin/brew", ["list", "--pinned"])
+        // Homebrew's brew sits next to the restic it installed.
+        let brew = URL(filePath: Paths.config.resticBinary).deletingLastPathComponent().appending(path: "brew").path(percentEncoded: false)
+        async let pinned = Shell.run(brew, ["list", "--pinned"])
         async let version = Restic.version()
         async let keychain = keychainCheck()
         async let notifications = notificationCheck()
@@ -54,8 +56,9 @@ enum Audit {
     }
 
     private static func b2Checks() async -> [AuditItem] {
-        guard let keyID = await keychainSecret("restic-data-b2-id"),
-              let key = await keychainSecret("restic-data-b2-key") else {
+        let config = Paths.config
+        guard let keyID = await keychainSecret(config.keychainKeyID),
+              let key = await keychainSecret(config.keychainKey) else {
             return [AuditItem(id: "b2", title: "Backup key", status: .fail, detail: "Could not read the B2 key from Keychain.")]
         }
         do {
@@ -70,7 +73,7 @@ enum Audit {
                           status: caps.contains("deleteFiles") ? .fail : .pass,
                           detail: "Allowed: \(caps.sorted().joined(separator: ", ")). Deletes become 'hide', which B2 keeps for the lifecycle period."),
                 AuditItem(id: "scope", title: "The backup key is limited to one bucket",
-                          status: buckets == [Paths.bucket] ? .pass : .fail,
+                          status: config.bucket.map { buckets == [$0] } == true ? .pass : .fail,
                           detail: buckets.isEmpty ? "The key works on every bucket." : "Only: \(buckets.joined(separator: ", ")).")
             ]
             items.append(await lifecycleCheck(auth: auth))
@@ -158,14 +161,19 @@ enum Audit {
     }
 
     private static func keychainCheck() async -> AuditItem {
+        let config = Paths.config
         var missing: [String] = []
-        for name in ["restic-data-repo", "restic-data-b2-id", "restic-data-b2-key"] {
+        if let file = config.passwordFile, !FileManager.default.isReadableFile(atPath: file) { missing.append(file) }
+        let names = (config.passwordFile == nil ? [config.keychainRepoPassword] : []) + [config.keychainKeyID, config.keychainKey]
+        for name in names {
             // Without -w, `security` reports whether the item exists but not its value.
             if await Shell.run("/usr/bin/security", ["find-generic-password", "-s", name]).status != 0 { missing.append(name) }
         }
         return AuditItem(id: "keychain", title: "Backup secrets are in Keychain",
                          status: missing.isEmpty ? .pass : .fail,
-                         detail: missing.isEmpty ? "The backup password and backup key are in the login keychain, never in plain files."
+                         detail: missing.isEmpty ? (config.passwordFile == nil
+                                                    ? "The backup password and backup key are in the login keychain, never in plain files."
+                                                    : "The backup key is in the login keychain; the backup password is in its own file.")
                                                  : "Missing: \(missing.joined(separator: ", ")).")
     }
 

@@ -39,10 +39,13 @@ import Testing
             try Data("x".utf8).write(to: base.appending(path: "Brewfile"))
         }
 
+        /// Library plus one MIRROR_KEEP name another tool writes into the mirror.
+        static let reserved: Set<String> = ["library", "hermit-bot"]
+
         func remove() { try? FileManager.default.removeItem(at: base) }
 
         func tree(configured: [String] = ["data", ".notes"], snapshot: Set<String>? = nil) -> BackupTreeNode {
-            BackupTreeNode.build(configured: configured, snapshotPaths: snapshot, home: home, mirror: mirror)
+            BackupTreeNode.build(configured: configured, snapshotPaths: snapshot, home: home, mirror: mirror, reserved: Self.reserved)
         }
 
         static func makeSocket(at path: String) throws {
@@ -84,7 +87,7 @@ import Testing
         let hidden = try child(fixture.tree(), "Hidden files and folders")
         #expect(hidden.fixedChildren?.map(\.name) == [".claude", ".config", ".empty", ".hermit", ".notes", ".gitconfig-local", ".zshrc", "Brewfile"])
         #expect(hidden.coverage == .partial)
-        #expect(hidden.detail == "3 copied into ~/data each hour (1 in part), 1 backed up directly, 3 not backed up")
+        #expect(hidden.detail == "3 copied by the config mirror each hour (1 in part), 1 backed up directly, 3 not backed up")
         #expect(hidden.fixedChildren?.allSatisfy(\.changesFromParent) == true)
     }
 
@@ -179,13 +182,15 @@ import Testing
 
     @Test func mirrorNamesDropOnlyTheTopLevelDot() {
         #expect(Paths.mirrorName(".claude") == "claude" && Paths.mirrorName("Library") == "Library")
-        #expect(Paths.mirrorURL(forHomeRelative: ".local/bin/restic-data").path(percentEncoded: false)
-            .hasSuffix("/live/home/local/bin/restic-data"))
-        #expect(Paths.mirrorURL(forHomeRelative: ".config/fish/.hidden").path(percentEncoded: false)
-            .hasSuffix("/live/home/config/fish/.hidden"))
-        #expect(Paths.mirrorURL(forHomeRelative: "Library/LaunchAgents/a.plist").path(percentEncoded: false)
-            .hasSuffix("/live/home/Library/LaunchAgents/a.plist"))
-        #expect(BackupScript.wrapper.mirrorURL.path(percentEncoded: false).hasSuffix("/live/home/local/bin/restic-data"))
+        let live = URL(filePath: "/tmp/mirror/live", directoryHint: .isDirectory)
+        #expect(Paths.mirrorURL(forHomeRelative: ".local/bin/restic-data", in: live).path(percentEncoded: false)
+            == "/tmp/mirror/live/home/local/bin/restic-data")
+        #expect(Paths.mirrorURL(forHomeRelative: ".config/fish/.hidden", in: live).path(percentEncoded: false)
+            == "/tmp/mirror/live/home/config/fish/.hidden")
+        #expect(Paths.mirrorURL(forHomeRelative: "Library/LaunchAgents/a.plist", in: live).path(percentEncoded: false)
+            == "/tmp/mirror/live/home/Library/LaunchAgents/a.plist")
+        #expect(Paths.mirrorURL(forHomeRelative: BackupScript.wrapper.relativePath, in: live).path(percentEncoded: false)
+            == "/tmp/mirror/live/home/local/bin/restic-data")
     }
 
     @Test func reservedMirrorNamesAreNeverACopy() throws {

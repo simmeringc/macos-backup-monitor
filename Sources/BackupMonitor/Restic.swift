@@ -123,7 +123,7 @@ enum Restic {
     }
 
     static func version() async -> String {
-        let result = await Shell.run("/opt/homebrew/bin/restic", ["version"])
+        let result = await Shell.run(Paths.config.resticBinary, ["version"])
         return result.output.split(separator: " ").dropFirst().first.map(String.init) ?? "unknown"
     }
 }

@@ -4,7 +4,14 @@ import SwiftUI
 struct SecurityView: View {
     @Environment(BackupModel.self) private var model
 
-    /// The last year of monthly checks: the 5% data check and the restore test.
+    private var config: BackupConfig { Paths.config }
+
+    /// Where the backup password lives on this Mac, plus the offline copy when the settings name one.
+    private var passwordPlaces: [KeyRow.Place] {
+        [config.passwordFile == nil ? .keychain : .file] + (config.passwordManager.map { [.offline($0)] } ?? [])
+    }
+
+    /// The last year of monthly checks: the data check and the restore test.
     private var checks: [RunRecord] { Array(model.runs.filter { $0.kind == .check || $0.kind == .restoreTest }.prefix(24)) }
 
     var body: some View {
@@ -12,17 +19,17 @@ struct SecurityView: View {
             Section {
                 KeyRow(name: "Backup password", technical: "restic repository password",
                        purpose: "Encrypts your backups and unlocks them for a restore.",
-                       places: [.keychain, .passwordManager])
-                KeyRow(name: "Backup key", technical: "B2 key my-mac-backup-key-2",
-                       purpose: "Lets this Mac upload to the my-mac-backup bucket. It cannot delete anything.",
+                       places: passwordPlaces)
+                KeyRow(name: "Backup key", technical: config.b2KeyName.map { "B2 key \($0)" } ?? "B2 application key",
+                       purpose: "Lets this Mac upload to the \(Paths.bucket) bucket. It cannot delete anything.",
                        places: [.keychain])
                 KeyRow(name: "Master key", technical: "B2 master application key",
                        purpose: "Manages your Backblaze account and makes new keys. Never stored on this Mac.",
-                       places: [.passwordManager])
+                       places: config.passwordManager.map { [.offline($0)] } ?? [])
             } header: {
                 Text("Keys")
             } footer: {
-                Text("The hourly backup reads the backup password and backup key from Keychain, so it runs without asking you. If this Mac is lost, your password manager has what a restore needs: the backup password, and the master key to make a new backup key.")
+                Text(keysFooter)
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -54,7 +61,7 @@ struct SecurityView: View {
             Section("Encryption") {
                 LabeledContent("Backup data", value: "Encrypted by restic before upload (AES-256)")
                 LabeledContent("This Mac", value: "FileVault")
-                LabeledContent("Repository password", value: "Keychain and your password manager")
+                LabeledContent("Repository password", value: passwordPlaces.map(\.label).joined(separator: " and "))
             }
             Section {
                 if checks.isEmpty {
@@ -72,7 +79,7 @@ struct SecurityView: View {
             } header: {
                 Text("Monthly checks")
             } footer: {
-                Text("Data check: restic downloads 5% of the backup and verifies every checksum. Restore test: 3 random files are restored and compared byte for byte with the originals.")
+                Text("Data check: restic downloads \(config.checkSubset) of the backup and verifies every checksum. Restore test: \(config.restoreTestFiles) random files are restored and compared byte for byte with the originals.")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -91,6 +98,13 @@ struct SecurityView: View {
         }
         .task { if model.auditItems.isEmpty { await model.runAudit() } }
         .navigationTitle("Security")
+    }
+
+    private var keysFooter: String {
+        let source = config.passwordFile == nil ? "the backup password and backup key from Keychain" : "the backup password from its file and the backup key from Keychain"
+        let lost = config.passwordManager.map { "If this Mac is lost, \($0) has what a restore needs: the backup password, and the master key to make a new backup key." }
+            ?? "Keep the backup password and the master key somewhere off this Mac, such as a password manager: a restore on a new Mac needs both. Set PASSWORD_MANAGER in the settings to show where."
+        return "The hourly backup reads \(source), so it runs without asking you. " + lost
     }
 
     private func symbol(_ status: AuditItem.Status) -> String {
@@ -112,10 +126,21 @@ struct SecurityView: View {
 
 /// One secret: plain name, what it is technically, what it does, and where it is stored.
 private struct KeyRow: View {
-    enum Place {
-        case keychain, passwordManager
-        var label: String { self == .keychain ? "Keychain on this Mac" : "your password manager" }
-        var symbol: String { self == .keychain ? "laptopcomputer" : "lock.shield" }
+    enum Place: Hashable {
+        case keychain, file, offline(String)
+        var label: String {
+            switch self {
+            case .keychain: "Keychain on this Mac"
+            case .file: "File on this Mac"
+            case .offline(let name): name
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .keychain, .file: "laptopcomputer"
+            case .offline: "lock.shield"
+            }
+        }
     }
 
     let name: String

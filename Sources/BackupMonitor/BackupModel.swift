@@ -54,6 +54,7 @@ final class BackupModel {
     }
 
     func refresh() async {
+        ConfigStore.shared.reload()
         lastSuccess = Self.readEpoch(Paths.lastSuccess)
         lastStart = Self.readEpoch(Paths.lastStart)
         lastFinish = Self.readEpoch(Paths.lastFinish)
@@ -199,7 +200,7 @@ final class BackupModel {
     }
 
     private static func resticStartTime() async -> Date? {
-        let pid = await Shell.run("/usr/bin/pgrep", ["-f", "^/opt/homebrew/bin/restic backup"]).output
+        let pid = await Shell.run("/usr/bin/pgrep", ["-f", "^\(Paths.config.resticBinary) backup"]).output
             .split(separator: "\n").first.map(String.init)
         guard let pid else { return nil }
         let started = await Shell.run("/bin/ps", ["-o", "lstart=", "-p", pid]).output.trimmingCharacters(in: .whitespacesAndNewlines)

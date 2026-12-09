@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// One file a job depends on: a script in ~/.local/bin or a launchd plist, described in plain words.
+/// One file a job depends on: a script in ~/.local/bin, a launchd plist or a settings file,
+/// described in plain words.
 struct BackupScript: Identifiable, Sendable {
     let name: String
     /// Relative to home, e.g. ".local/bin/restic-data-backup".
@@ -14,8 +15,8 @@ struct BackupScript: Identifiable, Sendable {
     let activity: @Sendable (RunRecord) -> Bool
     var id: String { relativePath }
     var url: URL { Paths.home.appending(path: relativePath) }
-    /// The copy the config mirror keeps in ~/data, which the backup carries to B2.
-    var mirrorURL: URL { Paths.mirrorURL(forHomeRelative: relativePath) }
+    /// The copy the config mirror keeps, which the backup carries to B2; nil when the mirror is off.
+    var mirrorURL: URL? { Paths.configMirror.map { Paths.mirrorURL(forHomeRelative: relativePath, in: $0) } }
 
     private static func script(_ name: String, _ cadence: String, _ summary: String,
                                activity: @escaping @Sendable (RunRecord) -> Bool = { _ in false }) -> BackupScript {
@@ -23,7 +24,7 @@ struct BackupScript: Identifiable, Sendable {
     }
 
     private static func setting(_ name: String, _ summary: String) -> BackupScript {
-        BackupScript(name: name, relativePath: ".config/restic-data/\(name)", summary: summary,
+        BackupScript(name: name, relativePath: ".config/backup-monitor/\(name)", summary: summary,
                      cadence: "Read every hour", activity: { _ in false })
     }
 
@@ -33,7 +34,10 @@ struct BackupScript: Identifiable, Sendable {
     }
 
     static let wrapper = script("restic-data", "Every restic call",
-        "Runs restic against the B2 repository. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
+        "Runs restic against the repository in the settings. Reads the backup password and B2 key from Keychain, so nothing secret is in a file. Every script and this app go through it.")
+    static let loader = script("restic-data-config", "Every script",
+        "Loads the settings for every other script. Run it in a terminal to print the settings in effect; it never prints a secret.")
+    static let settings = setting("config", "The settings: repository, host name, restic, Keychain item names, retention, the monthly checks, the watchdog limit and the config mirror. Read by every script and by this app.")
     static let notify = script("restic-data-notify", "When something fails",
         "Records an alert in status.log and shows it as a Backup Monitor notification, or a plain macOS notification if the app is missing.",
         activity: { $0.kind == .alert })
@@ -42,16 +46,19 @@ struct BackupScript: Identifiable, Sendable {
     static let backupJob: [BackupScript] = [
         plist(Paths.backupJob, "Every hour", "Tells launchd to run restic-data-backup every hour and at login."),
         script("restic-data-backup", "Every hour",
-               "Mirrors config files and backs up the folders in backup-paths (or the whole home folder), skipping what the excludes file lists. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the 5% check and the restore test. Writes every result to status.log.",
+               "Mirrors config files (when the config mirror is on) and backs up the folders in backup-paths (or the whole home folder), skipping what the excludes file lists. On the first run of the day it also removes old snapshots and records the repository size; on the first run of the month it runs the data check and the restore test. Writes every result to status.log.",
                activity: { $0.kind == .backup && $0.outcome != .start }),
         setting("backup-paths", "The folders the backup includes, one per line; \".\" is the whole home folder. Coverage reads it too."),
-        setting("excludes", "What the backup skips: caches, logs, Trash, sockets and temporary files, rebuildable tool output (node_modules, .venv), system indexes, indexes and caches an app rebuilds (Mail's Envelope Index, the Photos search index and media analysis, Chrome's Safe Browsing lists), macOS prediction and usage data, system files no app may read, Claude desktop's VM disk image, app sandboxes (~/Library/Containers), and login files tied to this Mac. Folders marked with CACHEDIR.TAG by their build tool are skipped as well. Coverage shows both, with the reason."),
+        setting("excludes", "What the backup skips, in restic's pattern format, each block headed by the reason Coverage shows. Folders marked with CACHEDIR.TAG by their build tool are skipped as well."),
         script("restic-data-configs", "Every hour",
-               "Before each backup: copies config files into ~/data so the backup carries them (shell settings and history, ~/.config, Claude settings, these scripts, LaunchAgents, fonts) and writes a Brewfile.",
+               "Before each backup, when the config mirror is on: copies the config files mirror-rules lists into the mirror folder so the backup carries them, and writes a Brewfile.",
                activity: { $0.kind == .configs }),
+        setting("mirror-rules", "What the config mirror copies: one rsync rule per line, \"+\" to copy and \"-\" to leave out."),
         script("restic-data-restore-test", "Monthly",
-               "On the first run of the month, after the 5% check: restores 3 random unchanged files under ~/data and compares them byte for byte with the originals.",
+               "On the first run of the month, after the data check: restores a few random unchanged files from the restore test folder and compares them byte for byte with the originals.",
                activity: { $0.kind == .restoreTest }),
+        settings,
+        loader,
         wrapper,
         notify,
     ]
@@ -59,8 +66,10 @@ struct BackupScript: Identifiable, Sendable {
     static let watchdogJob: [BackupScript] = [
         plist(Paths.watchdogJob, "Every hour", "Tells launchd to run restic-data-watchdog every hour."),
         script("restic-data-watchdog", "Every hour",
-               "Alerts when no backup has succeeded for 3 hours. Stays quiet while a backup or check is still running, unless it has run for over 12 hours.",
+               "Alerts when no backup has succeeded for the watchdog limit in the settings. Stays quiet while a backup or check is still running, unless it has run for over 12 hours.",
                activity: { $0.kind == .watchdog }),
+        settings,
+        loader,
         notify,
     ]
 
@@ -81,7 +90,8 @@ struct ScriptFile: Sendable {
     let lines: Int
     let source: String
     let executable: Bool
-    let mirrored: Bool
+    /// Whether the config mirror holds the same bytes; nil when the mirror is off.
+    let mirrored: Bool?
 
     static func readAll() async -> [String: ScriptFile] {
         await Task.detached {
@@ -96,7 +106,7 @@ struct ScriptFile: Sendable {
                     lines: source.split(separator: "\n", omittingEmptySubsequences: false).count,
                     source: source,
                     executable: !script.relativePath.hasPrefix(".local/bin/") || FileManager.default.isExecutableFile(atPath: path),
-                    mirrored: FileManager.default.contents(atPath: script.mirrorURL.path(percentEncoded: false)) == data)
+                    mirrored: script.mirrorURL.map { FileManager.default.contents(atPath: $0.path(percentEncoded: false)) == data })
             }
             return result
         }.value
@@ -124,7 +134,7 @@ struct FilesBadge: View {
     /// Missing or not executable: the job will fail.
     private var broken: Int { scripts.filter { files[$0.id].map { !$0.executable } ?? true }.count }
     /// Edited since the config mirror last ran: fine, backed up with the next run.
-    private var pending: Int { scripts.filter { files[$0.id].map { $0.executable && !$0.mirrored } ?? false }.count }
+    private var pending: Int { scripts.filter { files[$0.id].map { $0.executable && $0.mirrored == false } ?? false }.count }
     private var count: String { "\(scripts.count) file\(scripts.count == 1 ? "" : "s")" }
 
     var body: some View {
@@ -133,7 +143,7 @@ struct FilesBadge: View {
         } else if pending > 0 {
             Text("\(count) · \(pending) changed since the last backup").foregroundStyle(.secondary)
         } else {
-            Text("\(count), all backed up").foregroundStyle(.secondary)
+            Text("\(count), " + (Paths.configMirror == nil ? "all in place" : "all backed up")).foregroundStyle(.secondary)
         }
     }
 }
@@ -201,7 +211,9 @@ private struct ScriptRow: View {
                 Label("Not executable", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             } else if file?.mirrored == false {
                 Label("Changed since the last backup", systemImage: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                    .help("The config mirror copies it into ~/data before the next hourly backup.")
+                    .help("The config mirror copies it before the next hourly backup.")
+            } else if file?.mirrored == nil {
+                Label("In place", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {
                 Label("Backed up", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }

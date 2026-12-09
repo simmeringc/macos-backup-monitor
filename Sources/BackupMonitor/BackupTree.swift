@@ -2,10 +2,10 @@ import SwiftUI
 
 /// The home folder as a tree, each item marked with how (or whether) it is backed up.
 ///
-/// Truth comes from four places: the shared folder list (`~/.config/restic-data/backup-paths`,
+/// Truth comes from four places: the shared folder list (`~/.config/backup-monitor/backup-paths`,
 /// also read by the backup script) says what *should* be backed up, the latest snapshot's
 /// paths say what *is*, the excludes file says what the backup skips, and the config mirror
-/// folder in ~/data holds the hidden files that were copied. A folder in the list but not yet in
+/// folder, when it is on, holds the hidden files that were copied. A folder in the list but not yet in
 /// a snapshot is "waiting". A "." line in the list is the whole home folder: then every item is
 /// backed up directly unless the excludes file skips it.
 /// Every real folder can be expanded; its contents are read from disk when it is opened.
@@ -39,7 +39,8 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     // MARK: Top level
 
     static func build(configured: [String], snapshotPaths: Set<String>?, home homeURL: URL = Paths.home,
-                      mirror: URL = mirrorHome, rules: ExcludeRules? = nil) -> BackupTreeNode {
+                      mirror: URL? = mirrorHome, reserved: Set<String> = Paths.mirrorReserved,
+                      rules: ExcludeRules? = nil) -> BackupTreeNode {
         var home = homeURL.path(percentEncoded: false)
         if home.hasSuffix("/") { home.removeLast() }
         let wholeHome = configured.contains(".")
@@ -66,20 +67,18 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
 
         var children: [BackupTreeNode] = entries(in: homeURL, includeHidden: false).map { entry in
             let url = homeURL.appending(path: entry.name)
-            if entry.name == "Library", !wholeHome {
+            if entry.name == "Library", !wholeHome, mirror != nil {
                 var library = BackupTreeNode(id: "home/Library", name: entry.name, detail: "Fonts and launch agents are copied via the config mirror",
                                              coverage: .partial, url: url)
                 library.mirrorOnlyLibrary = true
                 return library
             }
-            var node = wholeHome ? direct(entry, id: "home/\(entry.name)")
+            return wholeHome ? direct(entry, id: "home/\(entry.name)")
                 : BackupTreeNode(id: "home/\(entry.name)", name: entry.name, coverage: status(of: entry.name),
                                  url: url, isFile: !entry.isDirectory)
-            if entry.name == "data" { node.detail = "Everything else in your data folder" }
-            return node
         }
         children.append(wholeHome ? directHiddenItems(in: homeURL, mirror: mirror, direct: direct)
-                                  : hiddenItems(in: homeURL, mirror: mirror, configured: configured, status: status))
+                                  : hiddenItems(in: homeURL, mirror: mirror, reserved: reserved, configured: configured, status: status))
 
         var root = BackupTreeNode(id: "home", name: homeURL.lastPathComponent, detail: home, coverage: .home,
                                   fixedChildren: children)
@@ -87,13 +86,14 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         return root
     }
 
-    /// The mirror's copy of home. Top-level names there have no leading dot (see Paths.mirrorName).
-    nonisolated static let mirrorHome = Paths.configMirror.appending(path: "home")
+    /// The mirror's copy of home, or nil when the config mirror is off. Top-level names there have
+    /// no leading dot (see Paths.mirrorName).
+    nonisolated static var mirrorHome: URL? { Paths.configMirror?.appending(path: "home") }
 
     /// Every hidden file and folder in the home folder, plus the Brewfile. The backup's folder list
-    /// leaves them out; the config mirror copies some (shell, app settings, Claude setup, scripts)
-    /// into ~/data each hour, and the mirror folder holds exactly what was copied.
-    private static func hiddenItems(in home: URL, mirror: URL, configured: [String],
+    /// leaves them out; the config mirror copies some (shell and app settings, the scripts) each
+    /// hour, and the mirror folder holds exactly what was copied.
+    private static func hiddenItems(in home: URL, mirror: URL?, reserved: Set<String>, configured: [String],
                                     status: (String) -> Coverage) -> BackupTreeNode {
         var nodes = entries(in: home, includeHidden: true).filter { $0.name.hasPrefix(".") }.map { entry in
             let id = "home/.hidden/\(entry.name)", url = home.appending(path: entry.name)
@@ -101,7 +101,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
                 return BackupTreeNode(id: id, name: entry.name, coverage: status(entry.name), url: url, isFile: !entry.isDirectory)
             }
             let copyName = Paths.mirrorName(entry.name)
-            guard !Paths.mirrorReserved.contains(copyName.lowercased()) else {   // that name belongs to something else
+            guard let mirror, !reserved.contains(copyName.lowercased()) else {   // no mirror, or that name belongs to something else
                 return BackupTreeNode(id: id, name: entry.name, coverage: .notBackedUp, url: url, isFile: !entry.isDirectory)
             }
             return mirrorNode(entry, id: id, url: url, copy: mirror.appending(path: copyName))
@@ -110,14 +110,16 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         let copied = nodes.filter { $0.coverage == .mirrored }.count + partly
         let skipped = nodes.filter { $0.coverage == .notBackedUp }.count
         let direct = nodes.count - copied - skipped   // in the backup's own folder list
-        let brewfile = itemType(mirror.deletingLastPathComponent().appending(path: "Brewfile")) != nil
-        nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
-                                    detail: brewfile ? "Every Homebrew app and tool, regenerated each hour"
-                                                     : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
-                                    coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        let brewfile = mirror.map { itemType($0.deletingLastPathComponent().appending(path: "Brewfile")) != nil } ?? true
+        if mirror != nil {
+            nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
+                                        detail: brewfile ? "Every Homebrew app and tool, regenerated each hour"
+                                                         : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
+                                        coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        }
         let gaps = skipped + partly + (brewfile ? 0 : 1)
         var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
-                                   detail: "\(copied) copied into ~/data each hour" + (partly > 0 ? " (\(partly) in part)" : "")
+                                   detail: "\(copied) copied by the config mirror each hour" + (partly > 0 ? " (\(partly) in part)" : "")
                                        + (direct > 0 ? ", \(direct) backed up directly" : "") + ", \(skipped) not backed up",
                                    coverage: copied + direct == 0 ? .notBackedUp : gaps > 0 ? .partial : copied > 0 ? .mirrored : .backedUp,
                                    fixedChildren: nodes)
@@ -126,9 +128,9 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     }
 
     /// Hidden files and folders when the backup covers the whole home folder: each is backed up
-    /// directly unless the excludes file skips it. The config mirror still copies some of them
-    /// into ~/data; that copy is now a second one, so only the Brewfile depends on it.
-    private static func directHiddenItems(in home: URL, mirror: URL,
+    /// directly unless the excludes file skips it. The config mirror, when on, still copies some
+    /// of them; that copy is a second one, so only the Brewfile depends on it.
+    private static func directHiddenItems(in home: URL, mirror: URL?,
                                           direct: (Entry, String) -> BackupTreeNode) -> BackupTreeNode {
         var nodes = entries(in: home, includeHidden: true).filter { $0.name.hasPrefix(".") }.map { entry in
             direct(entry, "home/.hidden/\(entry.name)")
@@ -136,11 +138,13 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
         let skipped = nodes.filter { $0.coverage == .excluded }.count
         let inPart = nodes.filter { $0.coverage == .partial }.count
         let backedUp = nodes.count - skipped
-        let brewfile = itemType(mirror.deletingLastPathComponent().appending(path: "Brewfile")) != nil
-        nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
-                                    detail: brewfile ? "Every Homebrew app and tool, regenerated each hour by the config mirror"
-                                                     : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
-                                    coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        let brewfile = mirror.map { itemType($0.deletingLastPathComponent().appending(path: "Brewfile")) != nil } ?? true
+        if mirror != nil {
+            nodes.append(BackupTreeNode(id: "home/.hidden/Brewfile", name: "Brewfile",
+                                        detail: brewfile ? "Every Homebrew app and tool, regenerated each hour by the config mirror"
+                                                         : "Not written yet: the config mirror's brew bundle dump hasn't succeeded",
+                                        coverage: brewfile ? .mirrored : .notBackedUp, isFile: true))
+        }
         // Before the first whole-home snapshot, everything not skipped is still waiting.
         let waiting = nodes.contains { $0.coverage == .waiting || $0.inherits == .waiting }
         var group = BackupTreeNode(id: "home/.hidden", name: "Hidden files and folders",
