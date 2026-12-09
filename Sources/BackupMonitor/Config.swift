@@ -111,7 +111,20 @@ struct BackupConfig: Equatable, Sendable {
     var destination: String {
         if repository.contains("backblazeb2.com") || repository.hasPrefix("b2:"), let bucket { return "Backblaze B2 · \(bucket)" }
         if repository.hasPrefix("s3:"), let bucket { return "S3 · \(bucket)" }
+        if repository.hasPrefix("/") {
+            let name = URL(filePath: repository).lastPathComponent
+            return name.isEmpty ? repository : "Folder · \(name)"
+        }
         return repository.isEmpty ? "Not set up" : repository
+    }
+
+    /// Where the backup lives, for a sentence: "Backblaze B2", "S3", "the repository folder", or
+    /// "your repository" for sftp: and rest: servers.
+    var place: String {
+        if repository.contains("backblazeb2.com") || repository.hasPrefix("b2:") { return "Backblaze B2" }
+        if repository.hasPrefix("s3:") { return "S3" }
+        if repository.hasPrefix("/") { return "the repository folder" }
+        return "your repository"
     }
 
     /// "every hour", from BACKUP_INTERVAL_MINUTES.

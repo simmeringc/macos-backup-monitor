@@ -50,8 +50,8 @@ struct OverviewView: View {
 
     private var statusDetail: String {
         switch model.health {
-        case .running: "Uploading changes to Backblaze B2 (\(Paths.bucket))."
-        case .healthy: "Your home folder is backed up to Backblaze B2."
+        case .running: "Uploading changes to \(Paths.config.place)."
+        case .healthy: "Your home folder is backed up to \(Paths.config.place)."
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
             : "The last backup was saved, but some files couldn't be read."

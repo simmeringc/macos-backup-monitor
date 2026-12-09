@@ -49,7 +49,7 @@ struct SnapshotsView: View {
         }
         .toolbar { RepositoryRefreshButton() }
         .navigationTitle("Snapshots")
-        .navigationSubtitle("\(model.snapshots.count) in Backblaze B2")
+        .navigationSubtitle("\(model.snapshots.count) in \(Paths.config.place)")
     }
 
     private func previous(of snapshot: Snapshot) -> Snapshot? {

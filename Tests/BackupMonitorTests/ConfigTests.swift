@@ -55,6 +55,21 @@ import Testing
         #expect(config.watchdogHours == 3 && config.mirrorKeep == ["a", "b"])
     }
 
+    @Test func destinationAndPlaceFollowTheRepository() {
+        func config(_ repository: String) -> BackupConfig {
+            BackupConfig(values: ["RESTIC_REPOSITORY": repository], home: home, hostName: "h")
+        }
+        #expect(config("s3:s3.us-west-004.backblazeb2.com/alex-backup").destination == "Backblaze B2 · alex-backup")
+        #expect(config("s3:s3.us-west-004.backblazeb2.com/alex-backup").place == "Backblaze B2")
+        #expect(config("s3:s3.example.com/alex-backup").destination == "S3 · alex-backup")
+        #expect(config("s3:s3.example.com/alex-backup").place == "S3")
+        #expect(config("/Volumes/Backup Drive/restic").destination == "Folder · restic")
+        #expect(config("/Volumes/Backup Drive/restic").place == "the repository folder")
+        #expect(config("sftp:alex@nas:/backups").destination == "sftp:alex@nas:/backups")
+        #expect(config("sftp:alex@nas:/backups").place == "your repository")
+        #expect(config("").destination == "Not set up")
+    }
+
     @Test func bucketFromTheRepository() {
         func bucket(_ repository: String) -> String? {
             BackupConfig(values: ["RESTIC_REPOSITORY": repository], home: home, hostName: "h").bucket
