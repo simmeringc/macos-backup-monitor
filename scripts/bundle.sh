@@ -12,7 +12,7 @@ BIN="$(swift build -c release --show-bin-path)/BackupMonitor"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BackupMonitor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns Resources/MenuBarFlame.png "$APP/Contents/Resources/"
+cp Resources/AppIcon.icns Resources/MenuBarCloud.pdf "$APP/Contents/Resources/"
 # The backup scripts, launchd jobs and installer ship inside the app, so setup and Schedule can
 # install, update and repair them. VERSION tells the installer which commit they came from.
 rm -rf "$APP/Contents/Resources/backup"

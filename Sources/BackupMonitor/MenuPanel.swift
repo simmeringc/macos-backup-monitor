@@ -36,7 +36,7 @@ struct MenuPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            StatusFlame(health: model.health, height: 30)
+            StatusCloud(health: model.health, height: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.health.title).font(.headline)
                 Text("Last backup \(Format.relative(model.lastSuccess).lowercased())")
@@ -181,7 +181,7 @@ struct SetupPrompt: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                StatusFlame(health: .unknown, height: 30)
+                StatusCloud(health: .unknown, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Backup Monitor is not set up").font(.headline)
                     Text("Nothing is being backed up yet.").font(.subheadline).foregroundStyle(.secondary)

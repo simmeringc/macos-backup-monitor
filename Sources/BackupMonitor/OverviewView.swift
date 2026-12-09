@@ -35,7 +35,7 @@ struct OverviewView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 14) {
-                    StatusFlame(health: model.health, height: 44)
+                    StatusCloud(health: model.health, height: 44)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.health.title).font(.title2.weight(.semibold))
                         Text(statusDetail).foregroundStyle(.secondary)

@@ -9,7 +9,7 @@ its own: Back Up Now starts the backup job, and Restore writes into a new folder
 
 | Section | Contents |
 |---|---|
-| Menu bar | Backblaze flame; a dot when attention is needed (blue running, orange warning or late, red failing). Files that vanished mid-backup (logged OK by the script) count as a warning everywhere, with the note kept |
+| Menu bar | Cloud with an upward arrow; a dot when attention is needed (blue running, orange warning or late, red failing). Files that vanished mid-backup (logged OK by the script) count as a warning everywhere, with the note kept |
 | Overview | Health, live upload progress, last and next backup, cleanup and integrity check |
 | Activity | Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts sent, restores; filter by today, 7 days, 30 days or all time |
 | Snapshots | Every snapshot, and the files that changed versus the one before |

@@ -96,8 +96,8 @@ enum Format {
     }
 }
 
-/// The Backblaze flame tinted by health, for the panel header and the Overview.
-struct StatusFlame: View {
+/// The cloud glyph tinted by health, for the panel header and the Overview.
+struct StatusCloud: View {
     let health: BackupModel.Health
     let height: CGFloat
 
