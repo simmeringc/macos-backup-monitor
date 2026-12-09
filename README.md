@@ -1,4 +1,15 @@
-# Backup Monitor
+<p align="center">
+  <img src="docs/images/logo.png" alt="Backup Monitor logo" width="96">
+</p>
+
+<h1 align="center">Backup Monitor</h1>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Swift-6-F05138.svg" alt="Swift 6">
+  <img src="https://img.shields.io/badge/macOS-15%2B-000000.svg" alt="macOS 15+">
+  <img src="https://img.shields.io/badge/restic-0.19%2B-2F6EB5.svg" alt="restic 0.19+">
+</p>
 
 A native macOS menu bar app, and a set of backup scripts, for backing up your Mac with
 [restic](https://restic.net) to Backblaze B2 or any other restic repository. The app shows the
