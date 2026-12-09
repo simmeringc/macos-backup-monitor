@@ -84,7 +84,14 @@ enum ExclusionCounter {
                 if seen > limit { result.truncated = true; return result }
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 let isDirectory = values?.isDirectory == true && values?.isSymbolicLink != true
-                let pathParts = ExcludeRules.split(ExcludeRules.canonical(url.path(percentEncoded: false)))
+                let path = url.path(percentEncoded: false)
+                // restic's --exclude-caches: it never enters a folder marked with CACHEDIR.TAG, so
+                // nothing inside is counted, and the folder itself is not counted under a rule.
+                if isDirectory, ExcludeRules.hasCacheTag(path) {
+                    walker.skipDescendants()
+                    continue
+                }
+                let pathParts = ExcludeRules.split(ExcludeRules.canonical(path))
                 if seen % 512 == 0, Task.isCancelled { return result }
                 if let rule = rules.decidingRule(prepared: prepared, pathParts: pathParts), let group = prepared[rule].group {
                     result.counts[group, default: 0] += 1

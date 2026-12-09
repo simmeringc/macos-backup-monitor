@@ -50,7 +50,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             guard let snapshotPaths else { return .backedUp }   // repository not read yet
             return snapshotPaths.contains(home) || snapshotPaths.contains("\(home)/\(name)") ? .backedUp : .waiting
         }
-        /// An item of the whole-home backup: skipped, partly skipped inside, or backed up whole.
+        /// An item of the whole-home backup: skipped, has exclusions inside, or backed up whole.
         func direct(_ entry: Entry, id: String) -> BackupTreeNode {
             let url = homeURL.appending(path: entry.name)
             if let reason = rules.reason(for: url, isDirectory: entry.isDirectory) {
@@ -276,7 +276,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
             var child = BackupTreeNode(id: "\(node.id)/\(entry.name)", name: entry.name, detail: detail, coverage: coverage,
                                        url: childURL, isFile: !entry.isDirectory)
             child.inherits = inherits
-            // Inside a partly backed-up folder, only the exceptions need a tag; icons say the rest.
+            // Inside a folder that has exclusions, only the exceptions need a tag; icons say the rest.
             if let base = node.inherits {
                 child.changesFromParent = coverage != base
             } else {
@@ -433,6 +433,8 @@ struct CoverageView: View {
     private func isHighlighted(_ node: BackupTreeNode) -> Bool {
         guard let selected = selectedExclusion, let url = node.url else { return false }
         let path = url.path(percentEncoded: false)
+        // A folder marked with CACHEDIR.TAG shows that as its reason, so no block claims it.
+        if node.coverage == .excluded, node.detail == ExcludeRules.cacheReason { return false }
         if let rule = rules.decidingRule(forPath: path), groupOfRule[rule] == selected { return true }
         return node.coverage == .partial && rules.ruleIndexesInside(url).contains { groupOfRule[$0] == selected }
     }
@@ -454,7 +456,13 @@ struct CoverageView: View {
     private func runExclusionLoad() async {
         let loadedRules = ExcludeRules.load()
         rules = loadedRules
-        exclusions = loadedRules.groups
+        let loadedGroups = loadedRules.groups
+        // The blocks are known as soon as the file is read: show them at once with "counting…".
+        if exclusionsLoaded, loadedGroups.map({ [$0.reason] + $0.patterns }) != exclusions.map({ [$0.reason] + $0.patterns }) {
+            selectedExclusion = nil
+        }
+        exclusions = loadedGroups
+        exclusionsLoaded = true
         exclusionsCounted = false
         let configured = Self.configuredFolders()
         let roots = configured.contains(".") ? [Paths.home] : configured.map { Paths.home.appending(path: $0) }
@@ -470,8 +478,6 @@ struct CoverageView: View {
         for index in exclusions.indices { exclusions[index].matches = result.counts[exclusions[index].id] ?? 0 }
         exclusionsTruncated = result.truncated
         exclusionsCounted = true
-        exclusionsLoaded = true
-        if let selected = selectedExclusion, !exclusions.contains(where: { $0.id == selected }) { selectedExclusion = nil }
     }
 
     private func toggle(_ node: BackupTreeNode) {
@@ -710,40 +716,36 @@ struct ExcludeRules: Sendable {
 
     /// Indexes of the rules that skip something inside this folder (see `skipsSomethingInside`).
     func ruleIndexesInside(_ url: URL) -> [Int] {
-        let parts = Self.split(url.path(percentEncoded: false))
+        let parts = ExcludeRules.canonicalParts(Self.split(url.path(percentEncoded: false)))
         return rules.indices.filter { index in
             let rule = rules[index]
-            return !rule.negated && rule.parts.first == "/" && !rule.parts.contains("**") && rule.parts.count > parts.count
-                && Self.match(Array(rule.parts.prefix(parts.count)), parts)
-                && hitsSomething(rule, below: parts)
+            let pattern = ExcludeRules.canonicalParts(rule.parts)
+            return !rule.negated && pattern.first == "/" && !pattern.contains("**") && pattern.count > parts.count
+                && Self.match(Array(pattern.prefix(parts.count)), parts)
+                && hitsSomething(index, below: parts)
         }
     }
 
-    /// Whether the rule's target exists on disk and the rule really skips it (a later "!" line may
-    /// put it back). Rules with wildcards are checked against the directory that holds them.
-    private func hitsSomething(_ rule: Rule, below folder: [String]) -> Bool {
-        let target = rule.parts
-        let wildcard = target.firstIndex { $0.contains("*") || $0.contains("?") || $0.contains("[") }
-        let literal = Array(target[..<(wildcard ?? target.count)])
-        let literalPath = "/" + literal.dropFirst().joined(separator: "/")
-        if wildcard == nil {
-            guard FileManager.default.fileExists(atPath: literalPath) else { return false }
-            return decidingSkip(path: literalPath, rule: rule)
+    /// Whether the rule skips something on disk strictly inside `folder` (a later "!" line may put
+    /// it back). Walks down from the folder, one pattern part at a time, so wildcards anywhere in
+    /// the pattern are expanded, and nothing outside the folder is considered.
+    private func hitsSomething(_ index: Int, below folder: [String]) -> Bool {
+        let pattern = ExcludeRules.canonicalParts(rules[index].parts)
+        let remaining = Array(pattern[folder.count...])
+        let start = "/" + folder.dropFirst().joined(separator: "/")
+        return reaches(start, remaining, rule: index)
+    }
+
+    private func reaches(_ path: String, _ remaining: [String], rule index: Int) -> Bool {
+        guard let part = remaining.first else {
+            guard let decided = decidingRule(forPath: path) else { return false }
+            return decided == index
         }
-        // Wildcard: the folder above it must exist, and one of its entries must match the wildcard.
-        let parent = "/" + literal.dropFirst().joined(separator: "/")
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return false }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return false }
+        let rest = Array(remaining.dropFirst())
         return names.contains { name in
-            guard fnmatch(target[literal.count], name, 0) == 0 else { return false }
-            let full = (parent == "/" ? "" : parent) + "/" + name
-            return decidingSkip(path: full, rule: rule)
+            fnmatch(part, name, 0) == 0 && reaches((path == "/" ? "" : path) + "/" + name, rest, rule: index)
         }
-    }
-
-    /// The rule that decides `path` is `rule` itself (not a later rule, and not put back).
-    private func decidingSkip(path: String, rule: Rule) -> Bool {
-        guard let index = decidingRule(forPath: path) else { return false }
-        return rules[index].parts == rule.parts && !rules[index].negated
     }
 
     /// restic --exclude-caches: a CACHEDIR.TAG file that starts with the standard signature.
@@ -762,27 +764,64 @@ struct ExcludeRules: Sendable {
     }
 
     /// restic's `match`: an anchored pattern compares from the root, an unanchored one at any
-    /// offset; either matches when it covers a leading run of the path's components.
+    /// offset; either matches when it covers a leading run of the path's components. `**` stands
+    /// for any number of components. Works on slices, so no arrays are built along the way.
     static func match(_ pattern: [String], _ path: [String]) -> Bool {
-        if let wildcard = pattern.firstIndex(of: "**") {
-            let prefix = Array(pattern[..<wildcard]), suffix = Array(pattern[(wildcard + 1)...])
-            var stars = 0
-            while stars <= path.count - pattern.count + 1 {
-                if match(prefix + Array(repeating: "*", count: stars) + suffix, path) { return true }
-                stars += 1
+        match(pattern[...], path[...])
+    }
+
+    static func match(_ pattern: ArraySlice<String>, _ path: ArraySlice<String>) -> Bool {
+        if pattern.contains("**") {
+            var minOffset = 0
+            if pattern.first != "/", path.first == "/" { minOffset = 1 }
+            for offset in minOffset...path.count where matchesFrom(pattern, pattern.startIndex, path, offset) {
+                return true
             }
             return false
         }
         if pattern.isEmpty { return path.isEmpty }
         guard pattern.count <= path.count else { return false }
         var minOffset = 0, maxOffset = path.count - pattern.count
-        if pattern[0] == "/" { maxOffset = 0 } else if path[0] == "/" { minOffset = 1 }
+        if pattern.first == "/" { maxOffset = 0 } else if path.first == "/" { minOffset = 1 }
         guard maxOffset >= minOffset else { return false }
         for offset in stride(from: maxOffset, through: minOffset, by: -1)
-        where pattern.indices.allSatisfy({ fnmatch(pattern[$0], path[offset + $0], 0) == 0 }) {
+        where pattern.indices.allSatisfy({ part(pattern[$0], matches: path[offset + $0]) }) {
             return true
         }
         return false
+    }
+
+    /// Whether the rest of `pattern` (which may hold `**`) matches a leading run of `path` starting
+    /// at `j`. `**` stands for any number of components, including none.
+    private static func matchesFrom(_ pattern: ArraySlice<String>, _ i: Int, _ path: ArraySlice<String>, _ j: Int) -> Bool {
+        if i == pattern.endIndex { return true }
+        // The common shape "…/**/name": the name only has to appear somewhere from here on.
+        if pattern[i] == "**", i + 2 == pattern.endIndex {
+            let last = pattern[i + 1]
+            var k = j
+            while k < path.endIndex {
+                if part(last, matches: path[k]) { return true }
+                k += 1
+            }
+            return false
+        }
+        if pattern[i] == "**" {
+            var k = j
+            while true {
+                if matchesFrom(pattern, i + 1, path, k) { return true }
+                if k == path.endIndex { return false }
+                k += 1
+            }
+        }
+        guard j < path.endIndex, part(pattern[i], matches: path[j]) else { return false }
+        return matchesFrom(pattern, i + 1, path, j + 1)
+    }
+
+    /// One path component against one pattern component. Plain names (most of them) are compared
+    /// directly; only those with glob characters go through fnmatch.
+    @inline(__always) static func part(_ pattern: String, matches name: String) -> Bool {
+        if !pattern.utf8.contains(where: { $0 == 42 || $0 == 63 || $0 == 91 || $0 == 92 }) { return pattern == name }
+        return fnmatch(pattern, name, 0) == 0
     }
 
     /// "cache, rebuilt automatically" -> "Cache, rebuilt automatically"; "macOS data" stays as is.
@@ -794,7 +833,7 @@ struct ExcludeRules: Sendable {
 }
 
 /// The "Exclusions" section under the Coverage tree: every block of the excludes file in plain
-/// words, with how many folders or files it skips. Clicking a block highlights the matching rows.
+/// words, with how many folders or files it skips. The button at the right of a block highlights the matching rows.
 private struct ExclusionsSection: View {
     let groups: [ExclusionGroup]
     let counted: Bool

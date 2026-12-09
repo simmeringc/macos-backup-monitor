@@ -71,3 +71,22 @@ import Testing
         #expect(both.rulesInside(root.appending(path: "Library")) == ["Logs", "System index"])
     }
 }
+
+@Suite struct MidPathWildcards {
+    @Test func listsRulesWithAWildcardBeforeTheLastPart() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bm-mid-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appending(path: "Library/Mail/V10/MailData"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appending(path: "Library/Mail/V10/MailData/Envelope Index"))
+        try fm.createDirectory(at: root.appending(path: "b"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appending(path: "b/x"))
+        try fm.createDirectory(at: root.appending(path: "a"), withIntermediateDirectories: true)
+        let rules = ExcludeRules(text: "# Skipped: Mail index\n$HOME/Library/Mail/V*/MailData/Envelope Index*\n\n# Skipped: sibling\n$HOME/*/x\n", home: root.path)
+        #expect(rules.rulesInside(root.appending(path: "Library/Mail")) == ["Mail index"])
+        #expect(rules.skipsSomethingInside(root.appending(path: "Library/Mail")))
+        // ~/b/x exists, so ~/b has exclusions; ~/a does not, even though the pattern ~/ */x matches there.
+        #expect(rules.rulesInside(root.appending(path: "b")) == ["Sibling"])
+        #expect(rules.rulesInside(root.appending(path: "a")).isEmpty)
+    }
+}

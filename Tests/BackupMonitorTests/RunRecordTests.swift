@@ -237,6 +237,9 @@ import Testing
         #expect(m("foo/**/bar", "/dir1/foo/dir2/bar/file") && m("foo/**/bar", "/foo/bar/file") && m("foo/**/bar", "/tmp/foo/bar"))
         #expect(m("/home/user/repos/**/target", "/home/user/repos/repo2_workspace/project1/target"))
         #expect(!m("/home/user/repos/**/target", "/home/user/repos/repo3/src"))
+        #expect(m("/a/**/b/**/c", "/a/x/b/y/z/c/file") && !m("/a/**/b/**/c", "/a/x/c/b"))
+        #expect(m("/a/**", "/a/x") && m("**/*.sock", "/home/u/run/app.sock") && !m("/a/**/b", "/x/a/b"))
+        #expect(m("/a/b?d/[ce]", "/a/bcd/e") && !m("/a/b?d/[ce]", "/a/bd/e"))
     }
 
     @Test func cacheMarkerIsSkipped() throws {
