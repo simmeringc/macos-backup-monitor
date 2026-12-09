@@ -9,17 +9,29 @@ enum Shell {
         let errorOutput: String
     }
 
-    static func run(_ executable: String, _ arguments: [String]) async -> Result {
+    /// `environment` is added to (and overrides) this process's environment. `input` is written to
+    /// the command's stdin, which keeps a secret out of its arguments, where `ps` could see it.
+    static func run(_ executable: String, _ arguments: [String],
+                    environment: [String: String] = [:], input: Data? = nil) async -> Result {
         await Task.detached {
             let process = Process()
             process.executableURL = URL(filePath: executable)
             process.arguments = arguments
+            if !environment.isEmpty {
+                process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+            }
             let stdout = Pipe(), stderr = Pipe()
             process.standardOutput = stdout
             process.standardError = stderr
+            let stdin = Pipe()
+            process.standardInput = input == nil ? FileHandle.nullDevice : stdin
             let exited = ExitSignal(process)
             do { try process.run() } catch {
                 return Result(status: -1, output: "", errorOutput: error.localizedDescription)
+            }
+            if let input {
+                try? stdin.fileHandleForWriting.write(contentsOf: input)
+                try? stdin.fileHandleForWriting.close()
             }
             async let errorData = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
             let outputData = stdout.fileHandleForReading.readDataToEndOfFile()

@@ -38,6 +38,17 @@ struct MainWindow: View {
     }
 
     var body: some View {
+        if model.setupActive {
+            SetupWizard {
+                model.setupActive = false
+                section = .overview
+            }
+        } else {
+            sections
+        }
+    }
+
+    private var sections: some View {
         NavigationSplitView {
             List(SidebarItem.allCases, selection: $section) { item in
                 Label(item.rawValue, systemImage: item.symbol).tag(item)

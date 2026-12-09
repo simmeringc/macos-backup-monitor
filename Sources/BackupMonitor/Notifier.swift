@@ -27,6 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         enableOpenAtLoginOnFirstRun()
+        // A Mac with no settings yet opens straight into setup. The menu bar label, which opens
+        // the window, is in place a moment after launch.
+        if !Paths.config.found, SnapshotRunner.outputDirectory == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NotificationCenter.default.post(name: .openMainWindow, object: nil)
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

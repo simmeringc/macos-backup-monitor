@@ -21,6 +21,9 @@ final class BackupModel {
     private(set) var startingBackup = false
     /// Set by the menu panel to open the window on a section.
     var requestedSection: SidebarItem?
+    /// The window shows setup instead of the sections: on a Mac with no settings yet, or when
+    /// setup is run again from Schedule.
+    var setupActive = !Paths.config.found
     /// The restore shown in the Restore sheet. Kept here so it survives leaving the section.
     var restoreJob: RestoreJob?
 

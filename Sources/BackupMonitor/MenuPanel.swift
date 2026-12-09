@@ -6,6 +6,19 @@ struct MenuPanel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        if Paths.config.found { status } else { setUp }
+    }
+
+    /// Before setup there is nothing to report, only the way in.
+    private var setUp: some View {
+        SetupPrompt {
+            model.setupActive = true
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+    }
+
+    private var status: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if model.isBackingUp { RunningProgress() }
@@ -39,7 +52,7 @@ struct MenuPanel: View {
             if let run = model.lastBackupRun, run.outcome != .fail {
                 FactRow(label: "Last upload", value: run.uploadedBytes.map { $0 == 0 ? "Nothing new" : Format.bytes($0) } ?? "—")
             }
-            FactRow(label: "Destination", value: "Backblaze B2 · \(Paths.bucket)")
+            FactRow(label: "Destination", value: Paths.config.destination)
         }
         .font(.callout)
     }
@@ -158,5 +171,31 @@ struct ProgressSummary: View {
                     .font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
             }
         }
+    }
+}
+
+/// The menu bar panel before setup.
+struct SetupPrompt: View {
+    var start: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                StatusFlame(health: .unknown, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Backup Monitor is not set up").font(.headline)
+                    Text("Nothing is being backed up yet.").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Text("Setup connects to your storage, picks what to back up and starts the first backup. It takes about five minutes.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button(action: start) {
+                Text("Set Up Backup Monitor…").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(16)
+        .frame(width: 320)
+        .background(.ultraThickMaterial)
     }
 }

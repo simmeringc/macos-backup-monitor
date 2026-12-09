@@ -14,6 +14,10 @@ enum SnapshotRunner {
 
     static func run(model: BackupModel, into directory: URL) async {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if CommandLine.arguments.contains("--setup") {
+            await captureSetup(model: model, into: directory)
+            exit(0)
+        }
         if CommandLine.arguments.contains("--scale-test") {
             let seconds = model.loadSyntheticHistory()
             try? "parsed \(model.runs.count) records in \(String(format: "%.2f", seconds)) s\n"
@@ -90,6 +94,68 @@ enum SnapshotRunner {
         }
         // A developer run: exit outright rather than wait on the normal quit path.
         exit(0)
+    }
+
+    /// Every setup step with sample answers, and the last step running, failed and finished.
+    /// Nothing is saved or run: the flow only renders.
+    private static func captureSetup(model: BackupModel, into directory: URL) async {
+        struct NoSecrets: SecretStore {
+            func exists(_ service: String) async -> Bool { false }
+            func read(_ service: String) async -> String? { nil }
+            func save(_ secret: String, service: String) async throws {}
+        }
+        let environment = SetupEnvironment(home: Paths.home, resticBinary: SetupEnvironment.findRestic(),
+                                           backupFolder: Setup.installer?.deletingLastPathComponent(), secrets: NoSecrets(), loadJobs: false)
+        func flow() -> SetupFlow {
+            let flow = SetupFlow(environment: environment)
+            flow.answers.bucket = "alex-mac-backup"
+            flow.answers.keyID = "004a1b2c3d4e5f60000000001"
+            // Placeholders that only fill the secure fields; nothing is saved.
+            flow.answers.key = String(repeating: "x", count: 31)
+            flow.answers.password = SetupAnswers.suggestedPassword()
+            flow.answers.confirmation = flow.answers.password
+            flow.answers.passwordManager = "1Password"
+            flow.answers.host = "Alexs-MacBook-Air"
+            return flow
+        }
+        let size = CGSize(width: 980, height: 700)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for step in SetupStep.allCases {
+                let f = flow()
+                f.show(step: step)
+                await capture(SetupWizard(flow: f) {}.environment(model), size: size, titled: true, appearance: appearance,
+                              to: directory.appending(path: "setup-\(step.rawValue)-\(step.title.lowercased().replacingOccurrences(of: " ", with: "-"))-\(name).png"))
+            }
+            let chosen = flow()
+            chosen.answers.wholeHome = false
+            chosen.answers.folders = ["Documents", "Pictures"]
+            chosen.show(step: .folders)
+            await capture(SetupWizard(flow: chosen) {}.environment(model), size: size, titled: true, appearance: appearance,
+                          to: directory.appending(path: "setup-4-folders-chosen-\(name).png"))
+            let empty = SetupFlow(environment: environment)
+            empty.show(step: .storage, problems: true)
+            await capture(SetupWizard(flow: empty) {}.environment(model), size: size, titled: true, appearance: appearance,
+                          to: directory.appending(path: "setup-1-storage-problems-\(name).png"))
+            let running = flow()
+            running.show(step: .finish, tasks: [.restic: .done, .repository: .done, .secrets: .running])
+            await capture(SetupWizard(flow: running) {}.environment(model), size: size, titled: true, appearance: appearance,
+                          to: directory.appending(path: "setup-7-finish-running-\(name).png"))
+            let failed = flow()
+            failed.answers.choice = .connect
+            failed.show(step: .finish, tasks: [.restic: .done, .repository: .failed],
+                        failure: SetupFailure(task: .repository, message: SetupRunner.explain("Fatal: wrong password or no key found", choice: .connect),
+                                              detail: "Fatal: wrong password or no key found"))
+            await capture(SetupWizard(flow: failed) {}.environment(model), size: size, titled: true, appearance: appearance,
+                          to: directory.appending(path: "setup-7-finish-failed-\(name).png"))
+            let done = flow()
+            done.show(step: .finish, tasks: Dictionary(uniqueKeysWithValues: SetupTask.allCases.map { ($0, .done) }), finished: true)
+            await capture(SetupWizard(flow: done) {}.environment(model), size: size, titled: true, appearance: appearance,
+                          to: directory.appending(path: "setup-7-finish-done-\(name).png"))
+            await capture(SetupPrompt {}.background(Color(nsColor: .windowBackgroundColor)), size: CGSize(width: 320, height: 10), titled: false,
+                          appearance: appearance, to: directory.appending(path: "setup-menu-\(name).png"))
+            await capture(SettingsEditor().environment(model), size: CGSize(width: 620, height: 1500), titled: false, appearance: appearance,
+                          to: directory.appending(path: "settings-editor-\(name).png"))
+        }
     }
 
     /// A real folder and a file inside it from the latest snapshot, found by walking down from

@@ -67,6 +67,7 @@ struct SetupSection: View {
     @State private var running = false
     @State private var output: String?
     @State private var showOutput = false
+    @State private var editing = false
 
     var body: some View {
         Section {
@@ -86,8 +87,14 @@ struct SetupSection: View {
                 LabeledContent("Version", value: report.installedVersion == report.version
                                ? report.version : "\(report.version) in this app, \(report.installedVersion) installed")
                 HStack(spacing: 12) {
-                    Button(actionTitle(report.summary)) { Task { await install() } }
-                        .disabled(running)
+                    if report.summary == .needsConfig {
+                        Button("Set Up…") { model.setupActive = true }
+                    } else {
+                        Button("Edit Settings…") { editing = true }.disabled(!Paths.config.found)
+                        Button(actionTitle(report.summary)) { Task { await install() } }
+                            .disabled(running)
+                    }
+                    Button("Run Setup Again…") { model.setupActive = true }
                     Button("Open Settings Folder") { openSettings() }
                     if running { ProgressView().controlSize(.small) }
                 }
@@ -108,13 +115,16 @@ struct SetupSection: View {
         } header: {
             Text("Setup")
         } footer: {
-            Text("Install puts the backup scripts in ~/.local/bin and the two launchd jobs in ~/Library/LaunchAgents, then loads the jobs. It changes only what differs from this version of the app and never overwrites your settings, so the same button updates and repairs. To remove it all, run install.sh uninstall from the app's Resources/backup folder.")
+            Text("Edit Settings changes what is backed up, the schedule and the history kept. Run Setup Again moves to other storage or a new password, testing the connection first. Install, Update and Repair put the backup scripts in ~/.local/bin and the two launchd jobs in ~/Library/LaunchAgents; they change only what differs from this version of the app and never overwrite your settings. To remove it all, run install.sh uninstall from the app's Resources/backup folder.")
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .task { report = await Setup.status() }
+        .sheet(isPresented: $editing, onDismiss: { Task { report = await Setup.status() } }) {
+            SettingsEditor().environment(model)
+        }
     }
 
     private func install() async {
