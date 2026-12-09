@@ -21,15 +21,6 @@ extension ExcludeRules {
         return path
     }
 
-    /// A pattern shortened for a row's sub-line: the last part, keeping the folder above it when the
-    /// last part alone says little (a file name, or a wildcard).
-    static func shortLabel(_ pattern: String) -> String {
-        let parts = pattern.split(separator: "/").map(String.init)
-        guard let last = parts.last else { return pattern }
-        if parts.count >= 2, last.contains(".") || last.contains("*") { return parts[parts.count - 2] + "/" + last }
-        return last
-    }
-
     /// "logs, rebuilt automatically" -> "logs"; "Tool output (a cache ...)" -> "Tool output".
     static func shortReason(_ reason: String) -> String {
         let cut = reason.prefix { $0 != "," && $0 != "(" && $0 != ";" }
@@ -75,8 +66,6 @@ extension ExcludeRules {
 /// inside a folder that is itself skipped, and stops after `limit` entries so a huge home folder
 /// cannot keep it busy.
 enum ExclusionCounter {
-    /// Id of the extra block for folders marked with CACHEDIR.TAG (not a line in the excludes file).
-    static let cacheGroup = -1
     struct Result: Sendable {
         var counts: [Int: Int] = [:]
         var truncated = false
@@ -84,8 +73,7 @@ enum ExclusionCounter {
 
     static func count(rules: ExcludeRules, roots: [URL], limit: Int = 400_000) -> Result {
         var result = Result()
-        var groupOfRule: [Int: Int] = [:]
-        for group in rules.groups { for index in group.ruleIndexes { groupOfRule[index] = group.id } }
+        let prepared = rules.preparedRules()
         var seen = 0
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
         for root in roots {
@@ -96,18 +84,45 @@ enum ExclusionCounter {
                 if seen > limit { result.truncated = true; return result }
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 let isDirectory = values?.isDirectory == true && values?.isSymbolicLink != true
-                // A folder a build tool marked as a cache is skipped by restic's --exclude-caches.
-                if isDirectory, ExcludeRules.hasCacheTag(url.path(percentEncoded: false)) {
-                    result.counts[Self.cacheGroup, default: 0] += 1
-                    walker.skipDescendants()
-                    continue
-                }
-                if let rule = rules.decidingRule(forPath: url.path(percentEncoded: false)), let group = groupOfRule[rule] {
+                let pathParts = ExcludeRules.split(ExcludeRules.canonical(url.path(percentEncoded: false)))
+                if seen % 512 == 0, Task.isCancelled { return result }
+                if let rule = rules.decidingRule(prepared: prepared, pathParts: pathParts), let group = prepared[rule].group {
                     result.counts[group, default: 0] += 1
                     if isDirectory { walker.skipDescendants() }
                 }
             }
         }
         return result
+    }
+}
+
+/// A rule prepared once for fast matching while walking the disk.
+struct PreparedRule: Sendable {
+    let parts: [String]
+    let negated: Bool
+    let group: Int?
+
+    init(rule: ExcludeRules.Rule, group: Int?) {
+        parts = ExcludeRules.canonicalParts(rule.parts)
+        negated = rule.negated
+        self.group = group
+    }
+}
+
+extension ExcludeRules {
+    /// The rule that decides whether this path is skipped, using prepared rules. Same result as
+    /// `decidingRule(forPath:)`, without rebuilding arrays for each entry.
+    func decidingRule(prepared: [PreparedRule], pathParts: [String]) -> Int? {
+        var decided: Int?
+        for (index, rule) in prepared.enumerated() where Self.match(rule.parts, pathParts) {
+            decided = rule.negated ? nil : index
+        }
+        return decided
+    }
+
+    func preparedRules() -> [PreparedRule] {
+        var groupOfRule: [Int: Int] = [:]
+        for group in groups { for index in group.ruleIndexes { groupOfRule[index] = group.id } }
+        return rules.enumerated().map { PreparedRule(rule: $1, group: groupOfRule[$0]) }
     }
 }

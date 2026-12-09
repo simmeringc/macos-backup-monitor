@@ -56,17 +56,18 @@ import Testing
 }
 
 @Suite struct ShortLabels {
-    @Test func shortensPatterns() {
-        #expect(ExcludeRules.shortLabel("~/Library/Logs/*") == "Logs/*")
-        #expect(ExcludeRules.shortLabel("~/Library/Metadata/CoreSpotlight") == "CoreSpotlight")
-        #expect(ExcludeRules.shortLabel("~/Library/Logs/restic-data/current-*.jsonl") == "restic-data/current-*.jsonl")
-    }
-
     @Test func rowDetailUsesShortLabels() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "bm-short-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root.appending(path: "Library/Logs"), withIntermediateDirectories: true)
         let rules = ExcludeRules(text: "# Skipped: logs\n$HOME/Library/Logs/*\n$HOME/Library/Metadata/CoreSpotlight\n", home: root.path)
+        // Nothing on disk matches yet: a rule whose target is missing is not listed.
+        #expect(rules.rulesInside(root.appending(path: "Library")).isEmpty)
+        try Data("x".utf8).write(to: root.appending(path: "Library/Logs/app.log"))
         #expect(rules.rulesInside(root.appending(path: "Library")) == ["Logs"])
+        // A literal target that exists is listed; one that does not is not.
+        try FileManager.default.createDirectory(at: root.appending(path: "Library/Metadata/CoreSpotlight"), withIntermediateDirectories: true)
+        let both = ExcludeRules(text: "# Skipped: logs\n$HOME/Library/Logs/*\n\n# Skipped: system index\n$HOME/Library/Metadata/CoreSpotlight\n", home: root.path)
+        #expect(both.rulesInside(root.appending(path: "Library")) == ["Logs", "System index"])
     }
 }

@@ -288,7 +288,8 @@ import Testing
         #expect(byName["Fonts"]?.coverage == .backedUp && byName["Fonts"]?.changesFromParent == false)
         // Caches inside app containers are skipped too; app data and mail are not.
         let lib = fixture.home.appending(path: "Library")
-        #expect(rules.reason(for: lib.appending(path: "Containers/com.app/Data/Library/Caches")) == "Cache")
+        // Inside an app sandbox the later "app sandbox folders" block decides, as in the Exclusions section.
+        #expect(rules.reason(for: lib.appending(path: "Containers/com.app/Data/Library/Caches"))?.hasPrefix("App sandbox folders") == true)
         #expect(rules.reason(for: lib.appending(path: "Messages/chat.db"), isDirectory: false) == nil)
         #expect(rules.reason(for: lib.appending(path: "Application Support/App/state.json"), isDirectory: false) == nil)
         // The desktop app's VM disk is skipped as junk; the rest of its app data is kept.

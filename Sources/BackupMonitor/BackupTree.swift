@@ -28,7 +28,7 @@ struct BackupTreeNode: Identifiable, Hashable, Sendable {
     var mirrorURL: URL?
     /// A mixed group where every child's status is spelled out, not only where it changes.
     var tagsEveryChild = false
-    /// For a folder that is partly backed up because the excludes file skips some of its
+    /// For a folder that has exclusions because the excludes file skips some of its
     /// contents: the coverage its other contents get (backed up or waiting).
     var inherits: Coverage?
     /// ~/Library in a folder-list backup: only what the config mirror copies is covered.
@@ -383,6 +383,8 @@ struct CoverageView: View {
     /// The exclusion block whose rows are highlighted in the tree.
     @State private var selectedExclusion: Int?
     @State private var editingSettings = false
+    @State private var exclusionsLoaded = false
+    @State private var exclusionsTask: Task<Void, Never>?
 
     private struct Row: Identifiable { let node: BackupTreeNode; let depth: Int; var id: String { node.id } }
 
@@ -414,12 +416,13 @@ struct CoverageView: View {
                 CoverageHeader(tree: tree, latest: latest, runningSince: model.isBackingUp ? model.runStartedAt : nil)
                     .textCase(nil)
             }
-            ExclusionsSection(groups: exclusions, counted: exclusionsCounted, truncated: exclusionsTruncated,
+            ExclusionsSection(groups: exclusions, counted: exclusionsCounted, loaded: exclusionsLoaded, truncated: exclusionsTruncated,
                               selected: $selectedExclusion, edit: { editingSettings = true })
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
         .task(id: latest?.id) { await rebuild() }
         .task { await loadExclusions() }
+        .onDisappear { exclusionsTask?.cancel() }
         .sheet(isPresented: $editingSettings, onDismiss: { Task { await rebuild(); await loadExclusions() } }) {
             SettingsEditor(expandSkipRules: true).environment(model)
         }
@@ -441,16 +444,34 @@ struct CoverageView: View {
     }
 
     private func loadExclusions() async {
-        let loadedRules = await Task.detached { ExcludeRules.load() }.value
+        // One walk at a time: a newer call cancels the older one, and a cancelled walk writes nothing.
+        exclusionsTask?.cancel()
+        let task = Task { await runExclusionLoad() }
+        exclusionsTask = task
+        await task.value
+    }
+
+    private func runExclusionLoad() async {
+        let loadedRules = ExcludeRules.load()
         rules = loadedRules
         exclusions = loadedRules.groups
         exclusionsCounted = false
         let configured = Self.configuredFolders()
         let roots = configured.contains(".") ? [Paths.home] : configured.map { Paths.home.appending(path: $0) }
-        let result = await Task.detached { ExclusionCounter.count(rules: loadedRules, roots: roots) }.value
+        // The walk is synchronous and can take seconds on a large home folder: keep it off the main thread,
+        // but let cancelling this task stop it.
+        let worker = Task.detached(priority: .utility) { ExclusionCounter.count(rules: loadedRules, roots: roots) }
+        let result = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled else { return }
         for index in exclusions.indices { exclusions[index].matches = result.counts[exclusions[index].id] ?? 0 }
         exclusionsTruncated = result.truncated
         exclusionsCounted = true
+        exclusionsLoaded = true
+        if let selected = selectedExclusion, !exclusions.contains(where: { $0.id == selected }) { selectedExclusion = nil }
     }
 
     private func toggle(_ node: BackupTreeNode) {
@@ -595,6 +616,7 @@ private struct CoverageRow: View {
         .onTapGesture { if node.isExpandable { toggle() } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(node.isExpandable ? .isButton : [])
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 }
 
@@ -660,36 +682,22 @@ struct ExcludeRules: Sendable {
     func reason(for url: URL, isDirectory: Bool = true) -> String? {
         let path = url.path(percentEncoded: false)
         if isDirectory, Self.hasCacheTag(path) { return Self.cacheReason }
-        let parts = Self.split(path)
-        var skippedBy: Rule?
-        for rule in rules where Self.match(rule.parts, parts) {
-            skippedBy = rule.negated ? nil : (skippedBy ?? rule)
-        }
-        return skippedBy?.reason
+        // The last rule that matches decides, the same rule the Exclusions section counts and
+        // highlights by (see decidingRule).
+        guard let index = decidingRule(forPath: path) else { return nil }
+        return rules[index].reason
     }
 
     /// Whether a rule for a specific place (no `**`) skips something inside this folder, which is
-    /// then only partly backed up. Names skipped at any depth (node_modules and the like) do not
-    /// count, or every folder would be "partly backed up".
+    /// then has exclusions. Names skipped at any depth (node_modules and the like) do not
+    /// count, or every folder would have exclusions.
     func skipsSomethingInside(_ url: URL) -> Bool {
-        let parts = Self.split(url.path(percentEncoded: false))
-        let inside = rules.filter { rule in
-            !rule.negated && rule.parts.first == "/" && !rule.parts.contains("**") && rule.parts.count > parts.count
-                && Self.match(Array(rule.parts.prefix(parts.count)), parts)
-        }
-        if inside.contains(where: { $0.parts.count > parts.count + 1 }) { return true }
-        guard !inside.isEmpty else { return false }
-        // Rules one level down: check the items actually there (a later "!" may put them back).
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
-        return names.contains { name in
-            let child = url.appending(path: name)
-            var isDirectory: ObjCBool = false
-            FileManager.default.fileExists(atPath: child.path(percentEncoded: false), isDirectory: &isDirectory)
-            return reason(for: child, isDirectory: isDirectory.boolValue) != nil
-        }
+        // Same rules as the row's "Excludes:" sub-line, so a folder is "Has exclusions" only when
+        // one of them is listed, and only when the rule's target exists on disk.
+        !ruleIndexesInside(url).isEmpty
     }
 
-    /// The rules (as written, "~" for home) that skip something inside this folder: the same rules
+    /// The plain-words reasons of the blocks that skip something inside this folder: the same rules
     /// `skipsSomethingInside` looks at, in file order and without repeats.
     func rulesInside(_ url: URL) -> [String] {
         var seen = Set<String>()
@@ -707,7 +715,35 @@ struct ExcludeRules: Sendable {
             let rule = rules[index]
             return !rule.negated && rule.parts.first == "/" && !rule.parts.contains("**") && rule.parts.count > parts.count
                 && Self.match(Array(rule.parts.prefix(parts.count)), parts)
+                && hitsSomething(rule, below: parts)
         }
+    }
+
+    /// Whether the rule's target exists on disk and the rule really skips it (a later "!" line may
+    /// put it back). Rules with wildcards are checked against the directory that holds them.
+    private func hitsSomething(_ rule: Rule, below folder: [String]) -> Bool {
+        let target = rule.parts
+        let wildcard = target.firstIndex { $0.contains("*") || $0.contains("?") || $0.contains("[") }
+        let literal = Array(target[..<(wildcard ?? target.count)])
+        let literalPath = "/" + literal.dropFirst().joined(separator: "/")
+        if wildcard == nil {
+            guard FileManager.default.fileExists(atPath: literalPath) else { return false }
+            return decidingSkip(path: literalPath, rule: rule)
+        }
+        // Wildcard: the folder above it must exist, and one of its entries must match the wildcard.
+        let parent = "/" + literal.dropFirst().joined(separator: "/")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return false }
+        return names.contains { name in
+            guard fnmatch(target[literal.count], name, 0) == 0 else { return false }
+            let full = (parent == "/" ? "" : parent) + "/" + name
+            return decidingSkip(path: full, rule: rule)
+        }
+    }
+
+    /// The rule that decides `path` is `rule` itself (not a later rule, and not put back).
+    private func decidingSkip(path: String, rule: Rule) -> Bool {
+        guard let index = decidingRule(forPath: path) else { return false }
+        return rules[index].parts == rule.parts && !rules[index].negated
     }
 
     /// restic --exclude-caches: a CACHEDIR.TAG file that starts with the standard signature.
@@ -762,14 +798,17 @@ struct ExcludeRules: Sendable {
 private struct ExclusionsSection: View {
     let groups: [ExclusionGroup]
     let counted: Bool
+    let loaded: Bool
     let truncated: Bool
     @Binding var selected: Int?
     let edit: () -> Void
 
     var body: some View {
         Section {
-            if groups.isEmpty {
-                Text("No skip rules. Everything in the backed-up folders is backed up.")
+            if !loaded {
+                Text("Reading the excludes file…").foregroundStyle(.secondary)
+            } else if groups.isEmpty {
+                Text("No skip rules in the excludes file. Folders a build tool marked as a cache (CACHEDIR.TAG) are still skipped.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(groups) { group in
@@ -779,12 +818,22 @@ private struct ExclusionsSection: View {
                         }
                     } label: {
                         HStack {
-                            Text(group.reason)
-                            Spacer(minLength: 12)
-                            Text(countText(group)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            HStack {
+                                Text(group.reason)
+                                Spacer(minLength: 12)
+                                Text(countText(group)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            Spacer(minLength: 8)
+                            Button {
+                                selected = selected == group.id ? nil : group.id
+                            } label: {
+                                Image(systemName: selected == group.id ? "scope" : "smallcircle.filled.circle")
+                                    .foregroundStyle(selected == group.id ? Color.accentColor : Color.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(selected == group.id ? "Stop highlighting the rows this block skips" : "Highlight the rows this block skips")
+                            .accessibilityLabel(selected == group.id ? "Stop highlighting" : "Highlight matching rows")
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { selected = selected == group.id ? nil : group.id }
                     }
                     .listRowBackground(selected == group.id ? Color.accentColor.opacity(0.18) : nil)
                     .accessibilityAddTraits(selected == group.id ? .isSelected : [])
