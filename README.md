@@ -211,7 +211,7 @@ each run, and Security reads the B2 key to ask Backblaze what it may do.
 - **Backup scripts:** `backup/bin/restic-data*` in this repository, installed to `~/.local/bin` (described in Schedule)
 - **Settings:** `~/.config/backup-monitor/config`, read by every script (through `restic-data-config`) and by the app. It holds the repository, host name, restic path, Keychain item names, schedule (`BACKUP_INTERVAL_MINUTES`, rendered into the backup job's plist), retention, monthly checks, watchdog limit and config mirror. `backup/examples/config` documents every key. Setup and Edit Settings change only the lines they own and keep the rest, comments included
 - **Config mirror:** Optional (`MIRROR_DIR`). `restic-data-configs` copies the hidden files listed in `~/.config/backup-monitor/mirror-rules` into `MIRROR_DIR/home`, dropping the leading dot of each top-level name (`~/.zshrc` is `home/zshrc`). It never touches the names in `MIRROR_KEEP`
-- **Restore test:** `restic-data-restore-test`, monthly. It restores a few random unchanged files under `RESTORE_TEST_DIR` and compares them byte for byte
+- **Restore test:** `restic-data-restore-test` restores a random sample each month and compares each file with the original, byte for byte. [How the sample is chosen](#scheduled-jobs)
 - **Folders backed up:** `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files
 - **What is skipped:** See [What is skipped](#what-is-skipped) below
 - **Scheduled jobs:** `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist`
@@ -265,9 +265,11 @@ Select a day to investigate it in **Activity**. Use **Reset** to clear a date or
    Results stop at 250 matches. Narrow the name to see fewer results.
 3. Select a file and press Space for Quick Look (up to 50 MB). **Find Versions** groups files
    by modification time and size. Two files with the same values can have different contents.
-   **Compare with Local File** downloads a temporary copy for a byte comparison.
-4. Review the file size and free space, then confirm the restore. The default is a new folder
-   under Downloads. Preview, comparison, recovery tests and restores can use paid downloads.
+   **Compare with Local File** checks free space before making a temporary copy. Choose **Stop**
+   to cancel the transfer or comparison.
+4. Review the file size and free space, then confirm the restore. Restic Pilot creates a new
+   folder under Downloads by default. If that folder already exists, choose another one.
+   The restore skips any file that appears there while it runs.
 
 **Snapshots** and **Restore** share a Mac selector and a repository menu. **Open Local Repository**
 asks for a restic folder and its password file for this session. Choose **Scheduled repository**
@@ -280,7 +282,9 @@ checklist records your own confirmations on this Mac. Keep a copy of the
 
 The storage forecast uses the change since the oldest size sample in the last 30 days and
 requires at least a week of history. It projects that daily rate forward 30 days. The B2 price
-estimate covers storage at the projected size. Actual bills can include other charges.
+estimate covers storage at the projected size. The download estimate includes restores,
+previews, comparisons and verification checks on this Mac. Restores from a local archive
+are excluded when the log identifies the source. Check B2 for actual usage and charges.
 
 ### Menu bar status
 
@@ -310,6 +314,10 @@ Click the icon to see the destination, backup schedule and latest restore test.
   backup. Restic reuses data already in the repository and reports the new amount when
   the backup finishes.
 
+If some files were unreadable, **Last success** keeps the previous successful backup time.
+**Partial upload** shows what the incomplete snapshot added. The watchdog keeps counting
+from the last success, and cleanup waits for a successful run.
+
 **Back Up Now** starts a backup. During a run, **View Activity** opens the log instead.
 **Restore Files…** opens Restore.
 
@@ -321,6 +329,7 @@ These events trigger a notification on your Mac.
 - the config mirror fails (`Config copy failed`)
 - the daily cleanup fails (`Cleanup failed`), the monthly integrity check fails (`Backup check
   failed`) or the monthly restore test finds a difference (`Restore test failed`)
+- too few files are available to complete the sample (`Restore test incomplete`)
 - the watchdog finds no successful backup for `WATCHDOG_HOURS` (`No backup in N hours`), which
   also catches a backup job that stopped running
 
@@ -346,8 +355,16 @@ logs or backup contents. Delivery failures appear in Activity. Turn off the togg
 | First successful backup each month | Check a sample of stored data and test a restore when configured. |
 | Every hour | A separate watchdog checks for missed backups even if the backup job stops. |
 
-A run that outlasts its interval makes the next one skip (`SKIP previous run still going`). A
-failed check or restore test is retried the next day, not every hour. Full restic output goes to
+The restore test uses `RESTORE_TEST_DIR` (normally `~/.config`). If you selected folders
+that leave out the default directory, the test samples those folders instead. It skips
+Desktop, Documents and Downloads during that search because the comparison script may
+lack access. A custom test directory always takes precedence.
+
+Every requested file must match. Candidates must be readable, unchanged since the snapshot
+and between 1 KB and 50 MB. An incomplete sample triggers a warning and leaves any previous
+mismatch unresolved. The next successful backup on a later day retries the test.
+
+Backup jobs run one at a time. Full restic output goes to
 `~/Library/Logs/restic-data/<scope>/restic-YYYY-MM.log`. Logs older than about six months are deleted.
 
 ### File locations
@@ -388,15 +405,19 @@ launchctl print "gui/$(id -u)/com.simmeringc.restic-data-backup" | grep -E 'stat
 
 Use **Schedule > Setup > Edit Settings** for the folders, skip rules, schedule, history, host
 name and monthly checks. It writes only the lines it owns, keeps the rest of the file, and
-reinstalls the jobs.
+updates the jobs. Wait for backups, restores and recovery tests to finish before changing
+settings. Each backup uses the same repository and Mac name through cleanup.
 
-To edit by hand, change `~/.config/backup-monitor/config` and run `backup/install.sh`. A new
-`BACKUP_INTERVAL_MINUTES` rewrites the job's plist, and the job is reloaded when no backup is
-running.
+When editing `backup-paths` by hand, enter one folder per line relative to your home folder.
+A leading `#` marks a comment. The app flags folder names that would be read as comments.
 
-A new repository or password is a different repository: use **Run Setup Again**. Keep
-`RESTIC_HOST` the same for the life of a repository, so cleanup and the restore test see the
-same history.
+After changing `~/.config/backup-monitor/config` by hand, run `backup/install.sh`. If
+**Schedule update pending** appears, the previous interval is still in use. Choose
+**Update** in Schedule after the current backup finishes.
+
+Use **Run Setup Again** to change storage or reconnect. If you configured
+`RESTIC_PASSWORD_FILE`, setup reuses that file. Keep `RESTIC_HOST` the same for the
+life of a repository so cleanup and the restore test see the same history.
 
 ### Updating
 
@@ -417,7 +438,11 @@ scripts/build-app.sh
 ```
 
 Schedule > Setup shows **Older version** when the installed scripts differ from the ones in the
-app, and **Update** fixes it. A running backup finishes with the script it started with.
+app. Choose **Update** to bring them into sync.
+
+The build script signs and verifies the new app before quitting the installed copy. It swaps
+the app contents in one step and prints the location of the previous version under
+`~/Library/Application Support/Backup Monitor/replaced/`.
 
 ### Uninstalling
 
@@ -436,7 +461,7 @@ the two key items). To delete the backup itself, remove the repository from the 
 ### Troubleshooting
 
 - **`FAIL exit 1 ... Fatal: unable to open repository` or a key error:** The repository, the storage key or the password is wrong or expired. Run `restic-data-config show`, then `restic-data snapshots` for the exact error. Make a new key and update the Keychain item
-- **`WARN ... operation not permitted` or `Backup incomplete`:** restic lacks Full Disk Access. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`)
+- **Backup incomplete:** Check Activity for the unreadable files. If the error says `operation not permitted`, check Full Disk Access for restic. Add the path the installer printed (`/opt/homebrew/Cellar/restic/<version>/bin/restic`) in System Settings > Privacy & Security > Full Disk Access. A Homebrew upgrade installs a new path, which is why the app checks that restic is pinned (`brew pin restic`)
 - **`SKIP previous run still going` for many hours:** A run is stuck or a lock is held. Look for a restic process. If there is none, run `restic-data unlock` and kick the job
 - **`repository is already locked`:** Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through
 - **The icon has a yellow clock (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
