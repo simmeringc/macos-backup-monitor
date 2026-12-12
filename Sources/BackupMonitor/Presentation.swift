@@ -71,6 +71,14 @@ extension RunRecord.Outcome {
     }
 }
 
+extension RunRecord {
+    var menuUpload: String {
+        guard let uploadedBytes else { return "Unknown" }
+        if roundedToMB { return uploadedBytes == 0 ? "Under 1 MB" : "About \(Format.bytes(uploadedBytes))" }
+        return uploadedBytes == 0 ? "Nothing new" : Format.bytes(uploadedBytes)
+    }
+}
+
 enum Format {
     static func relative(_ date: Date?) -> String {
         guard let date else { return "Never" }

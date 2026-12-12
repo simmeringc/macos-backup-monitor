@@ -806,10 +806,7 @@ private struct FirstBackupRow: View {
                 TaskRow(title: "\(name) finished", state: .done)
             } else if let progress = model.progress {
                 TaskRow(title: "\(name) running", state: .running)
-                ProgressView(value: progress.percentDone)
-                Text("\(Int(progress.percentDone * 100))% · \(Format.bytes(progress.bytesDone ?? 0)) of \(Format.bytes(progress.totalBytes ?? 0))"
-                     + (progress.secondsRemaining.map { " · about \(Format.duration(TimeInterval($0))) left" } ?? ""))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                ProgressSummary(progress: progress)
             } else {
                 TaskRow(title: model.isBackingUp ? "\(name) starting" : "\(name) starts in a moment", state: .running)
             }

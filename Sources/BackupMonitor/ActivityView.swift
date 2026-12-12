@@ -103,8 +103,8 @@ struct ActivityView: View {
                     ProgressView().controlSize(.small)
                     Text(model.runStartedAt.map { "Backup in progress since \(Format.clock($0))" } ?? "Backup in progress")
                     Spacer()
-                    if let progress = model.progress {
-                        Text("\(Int(progress.percentDone * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                    if let percent = model.progress?.processedPercent {
+                        Text("\(percent) processed").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 .font(.callout)

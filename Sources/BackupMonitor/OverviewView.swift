@@ -62,7 +62,7 @@ struct OverviewView: View {
         if let attention = model.attention { return attention }
         let watchdog = TimeInterval(Paths.config.watchdogHours) * 3600
         return switch model.health {
-        case .running: "Uploading changes to \(Paths.config.place)."
+        case .running: "Checking files and saving changes to \(Paths.config.place)."
         case .healthy: "Selected folders are backed up to \(Paths.config.place)."
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."

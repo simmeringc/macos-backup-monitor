@@ -116,7 +116,7 @@ final class BackupModel {
         // Reassign only on change: every view showing runs redraws when it is set.
         let latest = Array(RunRecord.markInterrupted(parsedLines, backupRunning: isBackingUp).reversed())
         if latest != runs { runs = latest; issues = Self.unresolved(latest) }
-        progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun) : nil
+        progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun, startedAt: lastStart) : nil
         runStartedAt = isBackingUp ? await Self.resticStartTime() : nil
         diskFree = (try? Paths.home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage

@@ -72,7 +72,7 @@ with Swift 6 and run `make app`. If you already have the app, open **Restic Pilo
 3. **Pick folders.** Select your home folder or individual folders. Review [what gets skipped](#what-is-skipped) before your first run.
 4. **Set a schedule.** Back up hourly by default. Choose how long to keep older versions and when to warn you about a missed backup.
 5. **Grant Full Disk Access** to restic using the path shown in setup.
-6. **Select Set Up.** Follow the first upload in Overview. To wait until the next interval, clear **Run the first backup now** before you finish.
+6. **Select Set Up.** Follow the first backup in Overview. To wait until the next interval, clear **Run the first backup now** before you finish.
 
 After the first run, open **Coverage** and try restoring a file. Change folders or timing under
 **Schedule → Setup → Edit Settings**. Use **Run Setup Again** to change storage or the repository password.
@@ -80,7 +80,7 @@ After the first run, open **Coverage** and try restoring a file. Change folders 
 ## Features
 
 - **Schedule** runs backups periodically even when the window is closed. Adjust the interval, retention and monthly checks, or repair a missing job.
-- **Overview** shows upload progress, recovery test results and 30 or 90 days of backup history. The menu bar flags a late, incomplete or failed backup. [See what each icon means](#menu-bar-status).
+- **Overview** shows file processing progress, recovery test results and 30 or 90 days of backup history. The menu bar flags a late, incomplete or failed backup. [See what each icon means](#menu-bar-status).
 - **Coverage** shows which folders are included and why others are skipped. Select an exclusion to highlight affected files or drop a file onto the checker to verify its path.
 - **Snapshots and Restore** show what changed between backups. Search for deleted files, preview versions and restore into a new dated folder. [Check a file and recover it](#check-a-file-and-recover-it).
 - **Storage** tracks uploads and stored size and projects the next 30 days. For B2, see estimated monthly cost and compare usage with the daily caps you enter.
@@ -112,14 +112,17 @@ Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-p
 
 Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-dark.png)
 
-<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-light.png">
+In this example, restic has processed 456 GB of files so far. The 524.3 MB upload
+belongs to the previous backup.
+
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-light.png">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
-    <img src="docs/images/menu-panel-light.png" alt="Menu with the last backup and controls to back up or restore">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-progress-dark.png">
+    <img src="docs/images/menu-progress-light.png" alt="Restic Pilot processing 456 GB of 1.2 TB, with a separate last upload of 524.3 MB">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-dark.png)
 
 ### See which folders are covered
 
@@ -296,9 +299,17 @@ default). A failed backup turns the dot red, as does a gap longer than the great
 intervals or the watchdog limit. An integrity check or restore test failure keeps the dot
 red until that same check passes again.
 
-Click the icon for the last and next backup, the last upload and the destination. **Back Up
-Now** starts the backup job at once, as the schedule would. **Restore Files…** opens Restore.
-The Overview window explains the same state in words.
+Click the icon to see the destination, backup schedule and latest restore test.
+
+- **File data processed** counts the full size of files restic checks, including unchanged
+  files. The total can grow as restic discovers files. A sparse virtual disk can count as
+  several terabytes even when it occupies far less space on your Mac.
+- **Last upload** shows the compressed data added to the repository by the last saved
+  backup. Restic reuses data already in the repository and reports the new amount when
+  the backup finishes.
+
+**Back Up Now** starts a backup. During a run, **View Activity** opens the log instead.
+**Restore Files…** opens Restore.
 
 ### Alerts
 
