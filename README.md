@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Encrypted Backups and File Recovery for macOS</h1>
+<h1 align="center">macOS Backup &amp; Recovery with restic and Backblaze&nbsp;B2</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
