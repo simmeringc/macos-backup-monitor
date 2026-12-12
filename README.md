@@ -112,17 +112,17 @@ Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-p
 
 Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-dark.png)
 
-In this example, restic has processed 456 GB of files so far. The 524.3 MB upload
+In this example, restic has checked 54,000 of 160,200 files. The 524.3 MB upload
 belongs to the previous backup.
 
-<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-files-light.png">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-progress-dark.png">
-    <img src="docs/images/menu-progress-light.png" alt="Restic Pilot processing 456 GB of 1.2 TB, with a separate last upload of 524.3 MB">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-files-dark.png">
+    <img src="docs/images/menu-files-light.png" alt="Restic Pilot checking 54,000 of 160,200 files, with a separate last upload of 524.3 MB">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-progress-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-files-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-files-dark.png)
 
 ### See which folders are covered
 
@@ -301,9 +301,11 @@ red until that same check passes again.
 
 Click the icon to see the destination, backup schedule and latest restore test.
 
-- **File data processed** counts the full size of files restic checks, including unchanged
-  files. The total can grow as restic discovers files. A sparse virtual disk can count as
-  several terabytes even when it occupies far less space on your Mac.
+- **Files checked** shows how many files restic has processed. The total can grow as
+  restic discovers files. A small document and a large virtual disk each count as one
+  file, even though the disk can take much longer to check.
+- **Overview** also shows logical file sizes. These include unchanged files and the
+  full capacity of sparse disks, even when they occupy less space on your Mac.
 - **Last upload** shows the compressed data added to the repository by the last saved
   backup. Restic reuses data already in the repository and reports the new amount when
   the backup finishes.

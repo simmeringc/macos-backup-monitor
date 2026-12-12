@@ -115,12 +115,37 @@ struct MenuPanel: View {
                 openWindow(id: "main")
                 NSApp.activate()
             } label: {
-                Label("Open Restic Pilot", systemImage: "macwindow").frame(maxWidth: .infinity)
+                HStack(spacing: 7) {
+                    PilotMark().fill(style: FillStyle(eoFill: true))
+                        .frame(width: 22, height: 15).accessibilityHidden(true)
+                    Text("Open Restic Pilot")
+                }
+                .frame(maxWidth: .infinity)
             }
             .keyboardShortcut("o")
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
         }
+    }
+}
+
+/// Monochrome version of the Restic Pilot cloud with a compass needle cutout.
+/// Inherits the button foreground so the mark stays legible on any accent color.
+private struct PilotMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: 25, y: 76))
+        path.addCurve(to: CGPoint(x: 21, y: 27), control1: CGPoint(x: -6, y: 76), control2: CGPoint(x: -9, y: 32))
+        path.addCurve(to: CGPoint(x: 93, y: 29), control1: CGPoint(x: 31, y: -10), control2: CGPoint(x: 84, y: -9))
+        path.addCurve(to: CGPoint(x: 90, y: 76), control1: CGPoint(x: 122, y: 33), control2: CGPoint(x: 120, y: 76))
+        path.closeSubpath()
+        path.move(to: CGPoint(x: 57, y: 12))
+        path.addLine(to: CGPoint(x: 80, y: 62))
+        path.addLine(to: CGPoint(x: 57, y: 50))
+        path.addLine(to: CGPoint(x: 34, y: 62))
+        path.closeSubpath()
+        return path.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+            .scaledBy(x: rect.width / 114, y: rect.height / 76))
     }
 }
 
@@ -158,6 +183,7 @@ private struct FactRow: View {
 /// Shown while a backup runs: live progress when the backup script reports it, otherwise an
 /// indeterminate bar (runs started before progress reporting existed write no progress file).
 struct RunningProgress: View {
+    var showFileSizes = false
     @Environment(BackupModel.self) private var model
 
     private var waitingText: String {
@@ -172,7 +198,7 @@ struct RunningProgress: View {
 
     var body: some View {
         if let progress = model.progress {
-            ProgressSummary(progress: progress)
+            ProgressSummary(progress: progress, showFileSizes: showFileSizes)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView().progressViewStyle(.linear)
@@ -183,33 +209,38 @@ struct RunningProgress: View {
     }
 }
 
-/// Restic measures logical file sizes here, including unchanged and sparse files.
+/// The bar and percentage always refer to file count, even in the detailed view.
 struct ProgressSummary: View {
     let progress: LiveProgress
+    var showFileSizes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("File data processed").fontWeight(.semibold)
+                Text("Files checked").fontWeight(.semibold)
                 Spacer()
-                if let percent = progress.processedPercent {
+                if let percent = progress.filePercent {
                     Text(percent).fontWeight(.semibold).foregroundStyle(.tint)
                 }
             }
             .accessibilityElement(children: .combine)
-            if let fraction = progress.fraction {
-                ProgressView(value: fraction).accessibilityLabel("Backup processing")
+            if let fraction = progress.fileFraction {
+                ProgressView(value: fraction).accessibilityLabel("Files checked")
             } else {
                 ProgressView().progressViewStyle(.linear).accessibilityLabel("Counting files")
             }
             HStack {
-                Text(progress.processedSize)
+                Text(progress.fileCount)
                 Spacer()
                 if let elapsed = progress.secondsElapsed, elapsed > 0 {
                     Text("\(Format.duration(TimeInterval(elapsed))) elapsed").foregroundStyle(.secondary)
                 }
             }
-            Text("Includes unchanged files. Upload size is reported when the backup finishes.")
+            if showFileSizes, progress.bytesDone != nil {
+                Text("Logical file size: \(progress.processedSize). Includes unchanged files and the full capacity of sparse disks.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Upload size appears when this backup finishes.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let file = progress.currentFiles?.first, !file.isEmpty {
                 Label(URL(filePath: file).lastPathComponent, systemImage: "doc")

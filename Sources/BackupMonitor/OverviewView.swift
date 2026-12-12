@@ -52,7 +52,7 @@ struct OverviewView: View {
                     Button("Restore Files…") { model.requestedSection = .restore }
                     if model.attention != nil { Button("Review issue") { model.requestedSection = model.attentionSection } }
                 }
-                if model.isBackingUp { RunningProgress() }
+                if model.isBackingUp { RunningProgress(showFileSizes: true) }
             }
             .padding(8)
         }

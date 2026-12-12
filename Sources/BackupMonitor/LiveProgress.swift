@@ -11,14 +11,23 @@ struct LiveProgress: Decodable {
     let secondsRemaining: Int?
     let currentFiles: [String]?
 
-    // The scanner can still be discovering files while the backup is running.
-    var fraction: Double? {
-        guard let totalBytes, totalBytes > 0, bytesDone != nil else { return nil }
-        return min(max(percentDone, 0), 1)
+    // A sparse disk image counts as one file regardless of its virtual capacity.
+    // Never mix restic's byte-weighted percent_done with this file count.
+    var fileFraction: Double? {
+        guard let totalFiles, totalFiles > 0, let filesDone, (0...totalFiles).contains(filesDone) else { return nil }
+        return Double(filesDone) / Double(totalFiles)
     }
 
-    var processedPercent: String? {
-        fraction.map { $0 > 0 && $0 < 0.01 ? "<1%" : "\(Int($0 * 100))%" }
+    var filePercent: String? {
+        guard fileFraction != nil, let filesDone, let totalFiles else { return nil }
+        let percent = Int128(filesDone) * 100 / Int128(totalFiles)
+        return filesDone > 0 && percent == 0 ? "<1%" : "\(percent)%"
+    }
+
+    var fileCount: String {
+        guard let filesDone, filesDone >= 0 else { return "Counting files…" }
+        guard let totalFiles, fileFraction != nil else { return filesDone.formatted() }
+        return "\(filesDone.formatted()) of \(totalFiles.formatted())"
     }
 
     var processedSize: String {
