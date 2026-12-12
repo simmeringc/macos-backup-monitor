@@ -25,12 +25,12 @@ struct RestoreProgress: Decodable, Sendable {
 extension Restic {
     /// The immediate children of `directory` in a snapshot. `exists` is false when the snapshot
     /// does not contain the folder, which restic reports as an empty listing.
-    static func list(_ snapshot: String, directory: String) async throws -> (exists: Bool, children: [SnapshotNode]) {
-        let data = try await run(["ls", snapshot, directory])
+    static func list(_ snapshot: Snapshot, directory: String) async throws -> (exists: Bool, children: [SnapshotNode]) {
+        let data = try await run(["ls", snapshot.id, directory], source: snapshot.source)
         var exists = false
         var children: [SnapshotNode] = []
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("\"message_type\":\"node\"") {
-            guard let node = try? decoder.decode(SnapshotNode.self, from: Data(line.utf8)) else { continue }
+            let node = try decoder.decode(SnapshotNode.self, from: Data(line.utf8))
             if node.path == directory { exists = true }
             if (node.path as NSString).deletingLastPathComponent == directory { children.append(node) }
         }
@@ -39,13 +39,13 @@ extension Restic {
 
     /// Files and bytes under a folder in a snapshot (`ls --recursive`), reported while counting.
     /// Folder listings come from restic's local cache; B2 is only asked for the file list.
-    static func measure(_ snapshot: String, path: String,
+    static func measure(_ snapshot: Snapshot, path: String,
                         progress: @escaping @Sendable (Int, Int64) -> Void) async throws -> (files: Int, bytes: Int64) {
         struct Entry: Decodable { let type: String?; let size: Int64? }
         final class Tally: @unchecked Sendable { var files = 0; var bytes: Int64 = 0 }
         let tally = Tally()
-        let result = await Shell.stream(Paths.resticWrapper.path(percentEncoded: false),
-                                        ["ls", "--recursive", snapshot, path, "--json", "--no-lock"]) { line in
+        let result = await Shell.stream(snapshot.source?.binary ?? Paths.resticWrapper.path(percentEncoded: false),
+                                        (snapshot.source?.options ?? []) + ["ls", "--recursive", snapshot.id, path, "--json", "--no-lock"]) { line in
             guard line.contains("\"type\":\"file\""),
                   let entry = try? JSONDecoder().decode(Entry.self, from: Data(line.utf8)) else { return }
             tally.files += 1
@@ -87,31 +87,32 @@ enum VersionSearch {
     /// Lists the file's folder in every snapshot, four at a time, newest first. Folder listings come
     /// from restic's local cache; B2 is only asked for the file list.
     static func run(path: String, in snapshots: [Snapshot],
-                    progress: @escaping @MainActor (Int, [FileVersion]) -> Void) async {
+                    progress: @escaping @MainActor (Int, Int, [FileVersion]) -> Void) async {
         let directory = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
         var versions: [String: FileVersion] = [:]
-        var checked = 0
-        await withTaskGroup(of: (Snapshot, SnapshotNode?).self) { group in
+        var checked = 0, failed = 0
+        await withTaskGroup(of: (Snapshot, SnapshotNode?, Bool).self) { group in
             var pending = snapshots.sorted { $0.time > $1.time }[...]
             func addNext() {
                 guard let snapshot = pending.popFirst() else { return }
                 group.addTask {
-                    let nodes = (try? await Restic.list(snapshot.id, directory: directory))?.children ?? []
-                    return (snapshot, nodes.first { $0.name == name && !$0.isDirectory })
+                    guard let nodes = try? await Restic.list(snapshot, directory: directory).children else { return (snapshot, nil, true) }
+                    return (snapshot, nodes.first { $0.name == name && !$0.isDirectory }, false)
                 }
             }
             for _ in 0..<4 { addNext() }
-            while let (snapshot, node) = await group.next() {
+            while let (snapshot, node, unreadable) = await group.next() {
                 if Task.isCancelled { group.cancelAll(); return }
                 checked += 1
+                if unreadable { failed += 1 }
                 if let node {
                     let key = "\(node.mtime.timeIntervalSince1970)-\(node.size ?? 0)"
                     versions[key, default: FileVersion(modified: node.mtime, size: node.size ?? 0, snapshots: [])]
                         .snapshots.append(snapshot)
                 }
                 let sorted = versions.values.sorted { $0.modified > $1.modified }
-                await progress(checked, sorted)
+                await progress(checked, failed, sorted)
                 addNext()
             }
         }
@@ -125,6 +126,7 @@ final class RestoreJob: Identifiable {
 
     let id = UUID()
     let snapshot: Snapshot
+    private let origin = Paths.config.scope
     let directory: String
     let items: [SnapshotNode]
     var phase: Phase = .measuring
@@ -190,7 +192,7 @@ final class RestoreJob: Identifiable {
                 if item.isDirectory {
                     let base = (files, bytes)
                     do {
-                        let result = try await Restic.measure(snapshot.id, path: item.path) { count, size in
+                        let result = try await Restic.measure(snapshot, path: item.path) { count, size in
                             // Late updates must not overwrite the final count.
                             Task { @MainActor in
                                 guard self.phase == .measuring, base.0 + count > self.files else { return }
@@ -217,6 +219,7 @@ final class RestoreJob: Identifiable {
     }
 
     func start() {
+        guard origin == Paths.config.scope else { phase = .failed("Destination changed. Reopen Restore."); return }
         guard phase == .ready, !items.isEmpty, items.allSatisfy({ !$0.name.isEmpty && !$0.name.contains("/") }) else { return }
         phase = .restoring
         startedAt = .now
@@ -236,7 +239,7 @@ final class RestoreJob: Identifiable {
         task = Task {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let result = await Shell.stream(Paths.resticWrapper.path(percentEncoded: false), arguments) { line in
+            let result = await Shell.stream(snapshot.source?.binary ?? Paths.resticWrapper.path(percentEncoded: false), (snapshot.source?.options ?? []) + arguments) { line in
                 guard let data = line.data(using: .utf8) else { return }
                 // Live updates are dropped once the run has finished, so the final values stand.
                 if line.contains("\"message_type\":\"status\"") || line.contains("\"message_type\":\"summary\"") {

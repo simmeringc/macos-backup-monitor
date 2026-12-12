@@ -25,9 +25,9 @@
 source "${0:A:h}/restic-data-config" || exit 1
 STATUS="$LOGDIR/status.log"
 FULL="$LOGDIR/restic-$(date +%Y-%m).log"
-LOCK="$LOGDIR/.running"
+LOCK="$HOME/Library/Logs/restic-data/.running"   # shared with install.sh across destinations
 RESTIC="$BIN_DIR/restic-data"
-mkdir -p "$LOGDIR"
+mkdir -p "$LOGDIR" || exit 1
 # launchd starts the next run an hour after this one exits, so record when it exits (even a skip).
 trap 'date +%s > "$LOGDIR/last-finish"' EXIT
 
@@ -76,7 +76,7 @@ fi
 # Live progress for Backup Monitor: restic writes a JSON status line every 5 s.
 header "backup"
 # iCloud and other online-only files stay in the cloud: reading them would download them.
-EXCLUDE_ARGS=(--exclude-caches --exclude-cloud-files)
+EXCLUDE_ARGS=(--exclude-caches --exclude-cloud-files --exclude "$LOGDIR/current-*.jsonl")
 [[ -f "$EXCLUDES" ]] && EXCLUDE_ARGS+=(--exclude-file "$EXCLUDES")
 # restic writes progress to stdout and per-file errors to stderr; both are kept for the counts below.
 # --group-by host: the parent snapshot (used to skip unchanged files) is this Mac's latest one, even
@@ -129,6 +129,19 @@ else
   exit $rc
 fi
 
+# Opt in per destination. No paths, status text or response body enter the log.
+if (( rc == 0 )) && [[ -f "$BM_CONFIG_DIR/enable-heartbeat-${BM_SCOPE%% *}" ]]; then
+  service="backup-monitor-ping-${BM_SCOPE%% *}"
+  ping_url=$(/usr/bin/security find-generic-password -s "$service" -w 2>/dev/null)
+  if [[ "$ping_url" == https://* && "$ping_url" != *[[:space:]\"\\]* ]] &&
+     printf 'url = "%s"\n' "$ping_url" | /usr/bin/curl -q --config - --proto '=https' --max-time 10 --silent --output /dev/null --write-out '%{http_code}' | grep -q '^2'; then
+    line "OK   heartbeat"
+  else
+    line "WARN heartbeat delivery failed"
+  fi
+  unset ping_url
+fi
+
 # Daily: forget old snapshots and prune.
 today=$(date +%Y-%m-%d)
 if [[ "$(cat "$LOGDIR/last-prune" 2>/dev/null)" != "$today" ]]; then
@@ -169,8 +182,8 @@ if [[ "$(cat "$LOGDIR/last-restore-test" 2>/dev/null)" != "$month" && "$(cat "$L
   header "restore test"
   print -r -- "$today" > "$LOGDIR/restore-test-attempt"
   "$BIN_DIR/restic-data-restore-test"
-  # Matched (0) or mismatched (1, already alerted): done for the month.
-  (( $? <= 1 )) && print -r -- "$month" > "$LOGDIR/last-restore-test"
+  # Only a match completes the month. Retry a mismatch after the next day’s backup.
+  (( $? == 0 )) && print -r -- "$month" > "$LOGDIR/last-restore-test"
 fi
 
 # Keep 6 months of full logs.

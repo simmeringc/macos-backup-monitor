@@ -22,7 +22,9 @@ CALLS=$T/notify-calls
 print -r -- '#!/bin/zsh
 print -r -- "$1|$2" >> '"$CALLS" > "$HOME/.local/bin/restic-data-notify"
 chmod +x "$HOME/.local/bin/"*
-LOG=$HOME/Library/Logs/restic-data
+source "$HOME/.local/bin/restic-data-config"
+LOG=$LOGDIR
+mkdir -p "$LOG"
 watch() { : > "$CALLS"; "$HOME/.local/bin/restic-data-watchdog"; }
 now=$(date +%s)
 

@@ -48,10 +48,16 @@ struct MainWindow: View {
         }
     }
 
+    private func links(_ items: [SidebarItem]) -> some View {
+        ForEach(items) { item in Label(item.rawValue, systemImage: item.symbol).tag(item) }
+    }
+
     private var sections: some View {
         NavigationSplitView {
-            List(SidebarItem.allCases, selection: $section) { item in
-                Label(item.rawValue, systemImage: item.symbol).tag(item)
+            List(selection: $section) {
+                Section("Monitor") { links([.overview, .activity, .storage]) }
+                Section("Recovery") { links([.snapshots, .restore, .coverage]) }
+                Section("System") { links([.schedule, .security]); SettingsLink { Label("Settings", systemImage: "gear") }.buttonStyle(.plain) }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
@@ -67,18 +73,29 @@ struct MainWindow: View {
             }
         }
         .groupBoxStyle(CardGroupBoxStyle())
+        .safeAreaInset(edge: .bottom) {
+            if let message = model.startError {
+                HStack {
+                    Text(message)
+                    Button("Schedule") { section = .schedule }
+                    Button("Dismiss") { model.startError = nil }
+                }.padding(8).frame(maxWidth: .infinity).background(.bar)
+            }
+        }
         .onChange(of: model.requestedSection, initial: true) { _, requested in
             if let requested { section = requested; model.requestedSection = nil }
         }
         .toolbar {
-            ToolbarItem {
-                Button {
-                    Task { await model.backUpNow() }
-                } label: {
-                    Label("Back Up Now", systemImage: "arrow.clockwise.circle")
+            if section != .overview && section != .restore && section != .activity {
+                ToolbarItem {
+                    Button {
+                        Task { await model.backUpNow() }
+                    } label: {
+                        Label(model.startingBackup ? "Starting…" : "Back Up Now", systemImage: "arrow.clockwise.circle")
+                    }
+                    .disabled(model.isBackingUp || model.startingBackup || model.recoveryRunning)
+                    .help(model.isBackingUp ? "A backup is already running" : "Start a backup now")
                 }
-                .disabled(model.isBackingUp || model.startingBackup)
-                .help(model.isBackingUp ? "A backup is already running" : "Start a backup now")
             }
         }
     }

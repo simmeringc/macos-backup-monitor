@@ -20,6 +20,8 @@ struct BackupMonitorApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        Settings { MonitorSettings() }
+
         Window("Backup Monitor", id: "main") {
             MainWindow().environment(model)
                 .frame(minWidth: 760, minHeight: 480)

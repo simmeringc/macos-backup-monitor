@@ -5,7 +5,7 @@ extension BackupModel.Health {
         switch self {
         case .healthy: "Backups are up to date"
         case .running: "Backing up…"
-        case .warning: "Last backup had warnings"
+        case .warning: "Backup needs attention"
         case .late: "Backup is late"
         case .failing: "Backups need attention"
         case .unknown: "No backups recorded yet"

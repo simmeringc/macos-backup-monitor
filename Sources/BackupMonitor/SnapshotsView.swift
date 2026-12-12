@@ -47,9 +47,9 @@ struct SnapshotsView: View {
                     .inspectorColumnWidth(min: 300, ideal: 340)
             }
         }
-        .toolbar { RepositoryRefreshButton() }
+        .toolbar { ToolbarItem { HostPicker() }; RepositoryRefreshButton() }
         .navigationTitle("Snapshots")
-        .navigationSubtitle("\(model.snapshots.count) in \(Paths.config.place)")
+        .navigationSubtitle("\(model.snapshots.count) in \(model.archive?.folder.lastPathComponent ?? Paths.config.place)")
     }
 
     private func previous(of snapshot: Snapshot) -> Snapshot? {
@@ -153,7 +153,7 @@ struct RepositoryRefreshButton: ToolbarContent {
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
-            .disabled(model.loadingRepository)
+            .disabled(model.loadingRepository || model.archive != nil)
             .help(model.repositoryLoadedAt.map { "Updated \(Format.relative($0).lowercased())" } ?? "Read the repository")
         }
     }

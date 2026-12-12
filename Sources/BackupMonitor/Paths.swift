@@ -5,16 +5,16 @@ import Foundation
 /// appends restore results to status.log.
 enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser
-    static let logDir = home.appending(path: "Library/Logs/restic-data")
-    static let statusLog = logDir.appending(path: "status.log")
-    static let lastSuccess = logDir.appending(path: "last-success")
-    static let lastStart = logDir.appending(path: "last-start")
+    static var logDir: URL { home.appending(path: "Library/Logs/restic-data").appending(path: config.scope) }
+    static var statusLog: URL { logDir.appending(path: "status.log") }
+    static var lastSuccess: URL { logDir.appending(path: "last-success") }
+    static var lastStart: URL { logDir.appending(path: "last-start") }
     /// When the backup script last exited; launchd starts the next run one interval after that.
-    static let lastFinish = logDir.appending(path: "last-finish")
-    static let lastCheck = logDir.appending(path: "last-check")
-    static let lastPrune = logDir.appending(path: "last-prune")
-    static let currentRun = logDir.appending(path: "current-run.jsonl")
-    static let runningLock = logDir.appending(path: ".running")
+    static var lastFinish: URL { logDir.appending(path: "last-finish") }
+    static var lastCheck: URL { logDir.appending(path: "last-check") }
+    static var lastPrune: URL { logDir.appending(path: "last-prune") }
+    static var currentRun: URL { logDir.appending(path: "current-run.jsonl") }
+    static let runningLock = home.appending(path: "Library/Logs/restic-data/.running")
 
     static let binDir = home.appending(path: ".local/bin")
     static let resticWrapper = binDir.appending(path: "restic-data")

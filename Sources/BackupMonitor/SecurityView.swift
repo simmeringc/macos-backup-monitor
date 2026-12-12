@@ -16,6 +16,7 @@ struct SecurityView: View {
 
     var body: some View {
         Form {
+            RecoveryReadiness().id(config.scope)
             Section {
                 KeyRow(name: "Backup password", technical: "restic repository password",
                        purpose: "Encrypts your backups and unlocks them for a restore.",
@@ -77,7 +78,7 @@ struct SecurityView: View {
                     }
                 }
             } header: {
-                Text("Monthly checks")
+                Text("Verification history")
             } footer: {
                 Text("Data check: restic downloads \(config.checkSubset) of the backup and verifies every checksum. Restore test: \(config.restoreTestFiles) random files are restored and compared byte for byte with the originals.")
                     .font(.caption).foregroundStyle(.secondary)

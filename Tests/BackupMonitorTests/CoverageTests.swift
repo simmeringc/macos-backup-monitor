@@ -72,7 +72,7 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.remove() }
         let home = fixture.home.path(percentEncoded: false)
-        #expect(try child(fixture.tree(), "data").coverage == .backedUp)   // repository not read yet
+        #expect(try child(fixture.tree(), "data").coverage == .waiting)   // repository not read yet
         #expect(try child(fixture.tree(snapshot: ["\(home)/data"]), "data").coverage == .backedUp)
         #expect(try child(fixture.tree(snapshot: []), "data").coverage == .waiting)
         #expect(try child(fixture.tree(), "Documents").coverage == .notBackedUp)
@@ -87,7 +87,7 @@ import Testing
         let hidden = try child(fixture.tree(), "Hidden files and folders")
         #expect(hidden.fixedChildren?.map(\.name) == [".claude", ".config", ".empty", ".extra", ".notes", ".gitconfig-local", ".zshrc", "Brewfile"])
         #expect(hidden.coverage == .partial)
-        #expect(hidden.detail == "3 copied by the config mirror each hour (1 in part), 1 backed up directly, 3 not backed up")
+        #expect(hidden.detail == "3 copied by the config mirror each hour (1 in part), 1 included directly, 3 not backed up")
         #expect(hidden.fixedChildren?.allSatisfy(\.changesFromParent) == true)
     }
 
@@ -259,7 +259,7 @@ import Testing
             try FileManager.default.createDirectory(at: fixture.home.appending(path: folder), withIntermediateDirectories: true)
         }
         let rules = ExcludeRules(text: Self.wholeHomeExcludes, home: fixture.home.path(percentEncoded: false))
-        return (BackupTreeNode.build(configured: ["."], snapshotPaths: snapshot, home: fixture.home, mirror: fixture.mirror, rules: rules), rules)
+        return (BackupTreeNode.build(configured: ["."], snapshotPaths: snapshot ?? [fixture.home.path(percentEncoded: false)], home: fixture.home, mirror: fixture.mirror, rules: rules), rules)
     }
 
     @Test func wholeHomeBacksUpEveryFolderBeyondTheSkipList() throws {
@@ -321,7 +321,7 @@ import Testing
         let (tree, rules) = try wholeHome(fixture)
         let hidden = try child(tree, "Hidden files and folders")
         #expect(hidden.coverage == .partial)
-        #expect(hidden.detail == "6 backed up directly (1 in part), 1 skipped")
+        #expect(hidden.detail == "6 included directly (1 in part), 1 skipped")
         #expect(try child(hidden, ".extra").coverage == .excluded && child(hidden, ".extra").detail == "Downloads")
         #expect(try child(hidden, ".zshrc").coverage == .backedUp && child(hidden, ".zshrc").mirrorURL == nil)
         #expect(try child(hidden, ".gitconfig-local").coverage == .backedUp)   // the mirror never copied it
@@ -339,10 +339,18 @@ import Testing
         defer { fixture.remove() }
         // No rule names anything inside Library: it is simply backed up, contents and all.
         let rules = ExcludeRules(text: "$HOME/**/node_modules", home: fixture.home.path(percentEncoded: false))
-        let tree = BackupTreeNode.build(configured: ["."], snapshotPaths: nil, home: fixture.home, mirror: fixture.mirror, rules: rules)
+        let tree = BackupTreeNode.build(configured: ["."], snapshotPaths: [fixture.home.path(percentEncoded: false)], home: fixture.home, mirror: fixture.mirror, rules: rules)
         let library = try child(tree, "Library")
         #expect(library.coverage == .backedUp)
         #expect(BackupTreeNode.loadChildren(of: library, rules: rules).allSatisfy { $0.coverage == .backedUp })
+    }
+
+    @Test func unverifiedUntilACompatibleRootIsKnown() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let tree = BackupTreeNode.build(configured: ["."], snapshotPaths: nil, home: fixture.home, mirror: nil, rules: ExcludeRules(rules: []))
+        #expect(try child(tree, "Documents").coverage == .waiting)
+        #expect(try child(tree, "Hidden files and folders").coverage == .waiting)
     }
 
     @Test func wholeHomeHiddenGroupWaitsForTheFirstSnapshot() throws {

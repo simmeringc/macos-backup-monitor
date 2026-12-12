@@ -5,6 +5,30 @@ import Testing
 /// The menu bar dot: any backup that lost files, whether unreadable or deleted mid-read, is a
 /// warning (orange, "Last backup had warnings"), and lists show it as one with the details kept.
 @Suite struct HealthRules {
+    @Test func verificationPersistsUntilItsOwnSuccess() throws {
+        let failure = try run("2026-10-01 10:00 FAIL restore test  \"mismatch\"")
+        let check = try run("2026-10-03 10:00 OK   check 5%  9s")
+        let success = try run("2026-10-04 10:00 OK   restore test  1 files matched  123 bytes  2s")
+        #expect(BackupModel.unresolved([check, failure]) == [failure])
+        #expect(BackupModel.unresolved([success, check, failure]).isEmpty)
+    }
+
+    @Test func scopesSeparateDestinationsAndHosts() {
+        let base = BackupConfig(values: ["RESTIC_REPOSITORY": "/a"], home: "/tmp", hostName: "one")
+        var changed = base
+        changed.host = "two"
+        #expect(base.scope != changed.scope)
+        changed = base
+        changed.repository = "/b"
+        #expect(base.scope != changed.scope)
+    }
+
+    @Test func storageForecastUsesAtLeastAWeek() {
+        #expect(StorageSummary.forecast(start: 100, current: 110, seconds: 86400) == nil)
+        #expect(StorageSummary.forecast(start: 100, current: 110, seconds: 10 * 86400) == 140)
+        #expect(StorageSummary.forecast(start: 100, current: 20, seconds: 10 * 86400) == 0)
+    }
+
     private let now = Date(timeIntervalSince1970: 1_791_403_065)
 
     private func run(_ line: String) throws -> RunRecord {

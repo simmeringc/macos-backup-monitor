@@ -1,4 +1,11 @@
 import Foundation
+import CryptoKit
+
+extension BackupConfig {
+    var scope: String {
+        SHA256.hash(data: Data((repository + "\0" + host).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 /// Backup Monitor's settings: ~/.config/backup-monitor/config, the file the restic-data scripts
 /// load too. The file is zsh, but the app reads it without a shell, so it understands only plain

@@ -25,7 +25,14 @@ struct MenuPanel: View {
             if let job = model.restoreJob, job.phase == .restoring { RestoreProgressRow(job: job) }
             Divider()
             facts
-            if !model.recentFailures.isEmpty { failures }
+            if let message = model.attention ?? model.issues.first?.summary {
+                Button {
+                    model.requestedSection = model.attentionSection
+                    openWindow(id: "main")
+                    NSApp.activate()
+                } label: { Label(message, systemImage: "exclamationmark.triangle").multilineTextAlignment(.leading) }
+                .buttonStyle(.link)
+            }
             Divider()
             actions
         }
@@ -48,7 +55,8 @@ struct MenuPanel: View {
     private var facts: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
             FactRow(label: "Last backup", value: Format.clock(model.lastSuccess))
-            FactRow(label: "Next backup", value: model.isBackingUp ? "After this one" : Format.clock(model.nextRun))
+            FactRow(label: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun))
+            FactRow(label: "Restore test", value: model.lastTest.map { $0.shownOutcome.label + " · " + Format.relative($0.date) } ?? "Not yet")
             if let run = model.lastBackupRun, run.outcome != .fail {
                 FactRow(label: "Last upload", value: run.uploadedBytes.map { $0 == 0 ? "Nothing new" : Format.bytes($0) } ?? "—")
             }
@@ -57,26 +65,15 @@ struct MenuPanel: View {
         .font(.callout)
     }
 
-    private var failures: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Problems in the last 24 hours", systemImage: "exclamationmark.triangle.fill")
-                .font(.callout.weight(.semibold)).foregroundStyle(.red)
-            ForEach(model.recentFailures.prefix(3)) { run in
-                Text("\(Format.clock(run.date)) · \(run.summary)")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-    }
-
     private var actions: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Button {
                     Task { await model.backUpNow() }
                 } label: {
-                    Label("Back Up Now", systemImage: "arrow.clockwise.circle").frame(maxWidth: .infinity)
+                    Label(model.startingBackup ? "Starting…" : "Back Up Now", systemImage: "arrow.clockwise.circle").frame(maxWidth: .infinity)
                 }
-                .disabled(model.isBackingUp || model.startingBackup)
+                .disabled(model.isBackingUp || model.startingBackup || model.recoveryRunning)
                 Button {
                     model.requestedSection = .restore
                     openWindow(id: "main")

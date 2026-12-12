@@ -33,7 +33,10 @@ enum Audit {
         if let rules = toolAccessRules() { items.append(rules) }
         items.append(await keychain)
         items.append(await notifications)
-        items.append(offMacAlerts)
+        if FileManager.default.fileExists(atPath: Paths.configDir.appending(path: "enable-heartbeat-" + Paths.config.scope).path) {
+            items.append(AuditItem(id: "offmac", title: "External check-ins enabled", status: .warn,
+                                   detail: "Confirm delivery in Activity and verify the missed check-in policy with your provider."))
+        } else { items.append(offMacAlerts) }
         return items
     }
 

@@ -22,17 +22,20 @@ struct ActivityView: View {
     @State private var sortOrder = [KeyPathComparator(\RunRecord.date, order: .reverse)]
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", backups = "Backups", problems = "Problems", alerts = "Alerts"
+        case open = "Unresolved", all = "All", backups = "Backups", problems = "Problems", alerts = "Alerts"
         var id: String { rawValue }
     }
 
+    @State private var selected: String?
     private var rows: [RunRecord] {
-        model.runs
+        let since = range.start
+        let day = model.activityDay
+        return (filter == .open ? model.issues : model.runs)
             .filter { !$0.isBookkeeping }
-            .filter { run in range.start.map { run.date >= $0 } ?? true }
+            .filter { run in day.map { Calendar.current.isDate(run.date, inSameDayAs: $0) } ?? (filter == .open || since.map { run.date >= $0 } ?? true) }
             .filter { run in
                 switch filter {
-                case .all: true
+                case .all, .open: true
                 case .backups: run.kind == .backup
                 case .problems: run.shownOutcome == .fail || run.shownOutcome == .warn
                 case .alerts: run.kind == .alert
@@ -46,7 +49,8 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        Table(rows, sortOrder: $sortOrder) {
+        let rows = self.rows
+        Table(rows, selection: $selected, sortOrder: $sortOrder) {
             TableColumn("Time", value: \.date) { run in
                 Text(run.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).monospacedDigit()
             }
@@ -68,10 +72,29 @@ struct ActivityView: View {
         }
         .overlay {
             if rows.isEmpty {
-                ContentUnavailableView(filter == .problems ? "No problems" : filter == .alerts ? "No alerts" : "No activity",
-                                       systemImage: filter == .problems ? "checkmark.seal" : filter == .alerts ? "bell.slash" : "tray",
-                                       description: Text(filter == .problems ? "Every recorded run succeeded."
-                                                         : filter == .alerts ? "No alerts have been sent." : "Nothing matches."))
+                ContentUnavailableView("No matching events", systemImage: "line.3.horizontal.decrease.circle",
+                                       description: Text("Try another date or clear the filters."))
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let run = rows.first(where: { $0.id == selected }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(run.kind.rawValue + " · " + run.shownOutcome.label).bold()
+                    Text(run.detail).textSelection(.enabled)
+                    HStack {
+                        Button("Copy details") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(run.detail, forType: .string)
+                        }
+                        if [.warn, .fail].contains(run.shownOutcome) {
+                            if model.issues.contains(run) {
+                                Button("Review") { model.requestedSection = [.check, .restoreTest].contains(run.kind) ? .security : .schedule }
+                            } else if [.backup, .cleanup, .configs, .check, .restoreTest].contains(run.kind) {
+                                Text("Superseded by a later run")
+                            }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding().background(.bar)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -92,11 +115,13 @@ struct ActivityView: View {
         .searchable(text: $search, prompt: "Search activity")
         .toolbar {
             ToolbarItem {
+                Button("Reset") { search = ""; range = .week; filter = .all; model.activityDay = nil; selected = nil }
                 Picker("Range", selection: $range) {
                     ForEach(Range.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
-                .help("How far back to show")
+                .disabled(filter == .open && model.activityDay == nil)
+                .onChange(of: range) { model.activityDay = nil }
             }
             ToolbarItem(placement: .principal) {
                 Picker("Show", selection: $filter) {
@@ -106,6 +131,6 @@ struct ActivityView: View {
             }
         }
         .navigationTitle("Activity")
-        .navigationSubtitle("\(rows.count.formatted()) event\(rows.count == 1 ? "" : "s") · \(range.rawValue.lowercased())")
+        .navigationSubtitle("\(rows.count.formatted()) event\(rows.count == 1 ? "" : "s") · \(model.activityDay?.formatted(date: .abbreviated, time: .omitted) ?? (filter == .open ? "all time" : range.rawValue.lowercased()))")
     }
 }

@@ -16,6 +16,7 @@ setopt extendedglob
 # Note: never name a variable `path` in zsh; it is tied to $PATH.
 source "${0:A:h}/restic-data-config" || exit 2
 
+mkdir -p "$LOGDIR" || exit 2
 STATUS="$LOGDIR/status.log"
 FULL="$LOGDIR/restic-$(date +%Y-%m).log"
 RESTIC="$BIN_DIR/restic-data"

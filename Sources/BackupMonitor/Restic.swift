@@ -2,6 +2,7 @@ import Foundation
 
 /// One restic snapshot as reported by `restic snapshots --json`.
 struct Snapshot: Identifiable, Hashable, Decodable {
+    var source: LocalArchive? = nil
     let id: String
     let shortID: String
     let time: Date
@@ -9,6 +10,19 @@ struct Snapshot: Identifiable, Hashable, Decodable {
     let paths: [String]
     let tags: [String]?
     let summary: Summary?
+
+    /// Follow the path spelling stored by restic, including /private aliases and older user names.
+    func browserRoot(home: String) -> String {
+        for root in paths {
+            if ExcludeRules.highlightKey(root) == ExcludeRules.highlightKey(home) { return root }
+            if root.hasPrefix(home + "/") { return home }
+            if root.hasPrefix("/Users/") {
+                let parts = root.split(separator: "/")
+                if parts.count >= 2 { return "/Users/" + parts[1] }
+            }
+        }
+        return "/"
+    }
 
     struct Summary: Hashable, Decodable {
         let backupStart: Date
@@ -90,8 +104,8 @@ enum Restic {
         return ISO8601DateFormatter().date(from: text)
     }
 
-    static func run(_ arguments: [String]) async throws -> Data {
-        let result = await Shell.run(Paths.resticWrapper.path(percentEncoded: false), arguments + ["--json", "--no-lock"])
+    static func run(_ arguments: [String], source: LocalArchive? = nil) async throws -> Data {
+        let result = await Shell.run(source?.binary ?? Paths.resticWrapper.path(percentEncoded: false), (source?.options ?? []) + arguments + ["--json", "--no-lock"])
         guard result.status == 0 else {
             let message = (result.errorOutput + result.output).split(separator: "\n").last.map(String.init) ?? "restic exited \(result.status)"
             throw Failure.command(message)
@@ -99,9 +113,11 @@ enum Restic {
         return Data(result.output.utf8)
     }
 
-    static func snapshots() async throws -> [Snapshot] {
-        let data = try await run(["snapshots"])
-        return try decoder.decode([Snapshot].self, from: data).sorted { $0.time > $1.time }
+    static func snapshots(source: LocalArchive? = nil) async throws -> [Snapshot] {
+        let data = try await run(["snapshots"], source: source)
+        var snapshots = try decoder.decode([Snapshot].self, from: data).sorted { $0.time > $1.time }
+        for index in snapshots.indices { snapshots[index].source = source }
+        return snapshots
     }
 
     static func stats() async throws -> RepoStats {
@@ -110,7 +126,7 @@ enum Restic {
 
     /// Changes between two snapshots, capped so a huge first backup cannot flood the UI.
     static func diff(from old: Snapshot, to new: Snapshot, limit: Int = 2000) async throws -> (changes: [DiffChange], total: Int) {
-        let data = try await run(["diff", old.id, new.id])
+        let data = try await run(["diff", old.id, new.id], source: new.source)
         var changes: [DiffChange] = []
         var total = 0
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("\"message_type\":\"change\"") {

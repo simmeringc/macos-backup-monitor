@@ -6,8 +6,6 @@ import SwiftUI
 struct ScheduleView: View {
     @Environment(BackupModel.self) private var model
     @State private var mirror: MirrorInfo?
-    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var loginError: String?
     @State private var files: [String: ScriptFile] = [:]
     @State private var expanded: Set<String>
 
@@ -24,16 +22,7 @@ struct ScheduleView: View {
     var body: some View {
         Form {
             SetupSection()
-            Section("Backup Monitor") {
-                Toggle("Open at login", isOn: Binding(
-                    get: { openAtLogin },
-                    set: { enabled in
-                        do { enabled ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
-                        catch { loginError = error.localizedDescription }
-                        openAtLogin = SMAppService.mainApp.status == .enabled
-                    }))
-                if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
-            }
+            SettingsLink { Text("Open Settings…") }
             Section {
                 DisclosureGroup(isExpanded: isOpen("backup")) {
                     JobFiles(scripts: BackupScript.backupJob, files: files)
@@ -59,7 +48,7 @@ struct ScheduleView: View {
             } header: {
                 Text("Jobs and scripts")
             } footer: {
-                Text("Open a job to see its launchd plist, the scripts it runs (in ~/.local/bin) and the settings it reads (in ~/.config/backup-monitor)." + (Paths.configMirror == nil ? "" : " \"Backed up\" means the config mirror holds the same file, so it is in B2."))
+                Text("Open a job to see its launchd plist, the scripts it runs (in ~/.local/bin) and the settings it reads (in ~/.config/backup-monitor)." + (Paths.configMirror == nil ? "" : " \"Backed up\" means the config mirror holds the same file, ready for the next backup."))
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

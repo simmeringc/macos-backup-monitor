@@ -95,6 +95,7 @@ struct SetupSection: View {
                             .disabled(running)
                     }
                     Button("Run Setup Again…") { model.setupActive = true }
+                        .disabled(model.recoveryRunning || model.isBackingUp || model.restoreJob != nil)
                     Button("Open Settings Folder") { openSettings() }
                     if running { ProgressView().controlSize(.small) }
                 }

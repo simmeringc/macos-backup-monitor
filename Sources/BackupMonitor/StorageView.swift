@@ -12,18 +12,19 @@ struct StorageView: View {
             VStack(alignment: .leading, spacing: 20) {
                 RepositoryBanner()
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
-                    StatCard(title: "Stored in B2", value: Format.bytes(model.stats?.totalSize),
+                    StatCard(title: "Repository size", value: Format.bytes(model.stats?.totalSize),
                              detail: compression, symbol: "externaldrive.badge.icloud")
-                    StatCard(title: "Estimated cost", value: cost,
+                    if Paths.config.isBackblaze { StatCard(title: "Estimated cost", value: cost,
                              detail: "At $\(String(format: "%.2f", Self.pricePerTBMonth))/TB/month, plus deleted data B2 keeps 90 days",
-                             symbol: "dollarsign.circle")
+                             symbol: "dollarsign.circle") }
                     StatCard(title: "Snapshots", value: model.stats.map { "\($0.snapshotsCount)" } ?? "—",
                              detail: Paths.config.retention.capitalizedFirst, symbol: "square.stack.3d.up")
                     StatCard(title: "Free on this Mac", value: Format.bytes(model.diskFree),
                              detail: "Startup disk", symbol: "internaldrive")
                 }
+                StorageSummary()
                 StorageHistory()
-                CapsCard()
+                if Paths.config.isBackblaze { CapsCard() }
             }
             .padding(24)
             .frame(maxWidth: 900, alignment: .leading)

@@ -72,7 +72,7 @@ $HOME/Library/**/plugin-logo-cache
 $HOME/Library/Logs/*
 # The backup's own history stays in, so Activity survives a lost Mac
 !$HOME/Library/Logs/restic-data
-$HOME/Library/Logs/restic-data/current-*.jsonl
+$HOME/Library/Logs/restic-data/**/current-*.jsonl
 $HOME/Library/**/Crashpad
 
 # Skipped: Trash

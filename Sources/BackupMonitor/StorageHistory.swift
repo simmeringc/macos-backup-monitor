@@ -67,12 +67,12 @@ struct StorageHistory: View {
     }
 
     private var uploads: [Upload] {
-        cache.update(runs: model.runs, snapshots: model.snapshots)
+        cache.update(runs: model.runs, snapshots: model.inventory.filter { $0.hostname == Paths.config.host })
         return cache.uploads
     }
 
     private var firstUpload: Date? {
-        cache.update(runs: model.runs, snapshots: model.snapshots)
+        cache.update(runs: model.runs, snapshots: model.inventory.filter { $0.hostname == Paths.config.host })
         return cache.first
     }
 

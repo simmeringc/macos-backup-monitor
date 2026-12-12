@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(BackupModel.self) private var model
+    @State private var legend = false
     private static var interval: String { BackupConfig.intervalLength(Paths.config.backupIntervalMinutes) }
 
     var body: some View {
@@ -15,15 +16,16 @@ struct OverviewView: View {
                              detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
                                  : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
                              symbol: "calendar.badge.clock")
-                    StatCard(title: "Last cleanup", value: model.lastCleanup.map { Format.relative($0.date) } ?? model.lastPruneDay.map(Self.day) ?? "Not yet",
-                             detail: model.lastCleanup.map { "\($0.summary) · keeps \(Paths.config.retention)" } ?? "Keeps \(Paths.config.retention)",
-                             symbol: "scissors")
+                    StatCard(title: "Restore test", value: model.lastTest.map { $0.shownOutcome.label } ?? "Not yet",
+                             detail: model.lastTest.map { Format.clock($0.date) + " · " + $0.summary } ?? "Monthly file comparison",
+                             symbol: "checkmark.circle")
                     StatCard(title: "Last integrity check", value: model.lastCheck.map { Format.relative($0.date) } ?? model.lastCheckMonth.map(Self.month) ?? "Not yet",
                              detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · \(Paths.config.checkSubset) re-downloaded monthly" } ?? "\(Paths.config.checkSubset) of the backup re-downloaded monthly",
                              symbol: "checkmark.shield")
                 }
+                HealthCalendar()
+                StorageSummary()
                 recentActivity
-                IconLegend(current: model.health)
             }
             .padding(24)
             .frame(maxWidth: 900, alignment: .leading)
@@ -41,6 +43,14 @@ struct OverviewView: View {
                         Text(statusDetail).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button { legend.toggle() } label: { Label("Icon guide", systemImage: "questionmark.circle").labelStyle(.iconOnly) }
+                        .popover(isPresented: $legend) { IconLegend(current: model.health).padding().frame(width: 410) }
+                }
+                HStack {
+                    Button(model.startingBackup ? "Starting…" : "Back Up Now") { Task { await model.backUpNow() } }
+                        .disabled(model.isBackingUp || model.startingBackup || model.recoveryRunning)
+                    Button("Restore Files…") { model.requestedSection = .restore }
+                    if model.attention != nil { Button("Review issue") { model.requestedSection = model.attentionSection } }
                 }
                 if model.isBackingUp { RunningProgress() }
             }
@@ -49,10 +59,11 @@ struct OverviewView: View {
     }
 
     private var statusDetail: String {
+        if let attention = model.attention { return attention }
         let watchdog = TimeInterval(Paths.config.watchdogHours) * 3600
         return switch model.health {
         case .running: "Uploading changes to \(Paths.config.place)."
-        case .healthy: "Your home folder is backed up to \(Paths.config.place)."
+        case .healthy: "Selected folders are backed up to \(Paths.config.place)."
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
             : "The last backup was saved, but some files couldn't be read."
@@ -66,7 +77,7 @@ struct OverviewView: View {
 
     private var recentActivity: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Recent activity").font(.headline)
+            HStack { Text("Recent activity").font(.headline); Spacer(); Button("View all") { model.activityDay = nil; model.requestedSection = .activity }.buttonStyle(.link) }
             if model.runs.isEmpty && !model.isBackingUp {
                 Text("No runs recorded yet.").foregroundStyle(.secondary)
             } else {
@@ -159,9 +170,9 @@ private struct IconLegend: View {
         return [
         (.healthy, "No dot", "Healthy: the last backup succeeded within \(BackupModel.span(late))."),
         (.running, "Blue dot", "A backup is running right now."),
-        (.warning, "Orange triangle", "Warning: the last backup was saved, but some files couldn't be read or vanished mid-backup."),
+        (.warning, "Orange triangle", "A backup was incomplete, a job is unavailable or a repository check needs attention."),
         (.late, "Yellow clock", "Late: the last successful backup was \(BackupModel.span(late)) to \(BackupModel.span(failing)) ago."),
-        (.failing, "Red dot", "Failing: the last backup failed, or none succeeded in over \(BackupModel.span(failing))."),
+        (.failing, "Red dot", "A backup, integrity check or restore test failed, or no backup succeeded in over \(BackupModel.span(failing))."),
         (.unknown, "Gray dot", "No backups recorded yet."),
         ]
     }
