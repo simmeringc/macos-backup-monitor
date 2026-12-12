@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Restic Pilot for macOS</h1>
+<h1 align="center">Encrypted Backups and File Recovery for macOS</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -16,13 +16,13 @@
   <img src="https://img.shields.io/badge/restic-0.19%2B-2F6EB5.svg" alt="restic 0.19+">
 </p>
 
-Back up your Mac automatically and see the last successful backup right in the menu bar.
-Restic Pilot runs [restic](https://restic.net/) on your Mac, saves encrypted backups to
-[Backblaze B2](https://www.backblaze.com/cloud-storage) or another restic destination,
-and lets you recover an earlier version of a file without overwriting today’s work.
+Choose which folders to protect and how often to back them up. Restic Pilot uses
+[restic](https://restic.net/) to save encrypted snapshots to
+[Backblaze B2](https://www.backblaze.com/cloud-storage) or another restic repository.
 
-Choose your folders and schedule once. Setup checks the connection, saves your credentials
-in Keychain, installs the scheduled jobs and starts your first backup.
+The menu bar shows when your last backup succeeded and flags late or failed runs.
+Check which folders were skipped, compare versions and restore a deleted file or an
+earlier draft to a separate folder without overwriting your current work.
 
 <a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png">
   <picture>
