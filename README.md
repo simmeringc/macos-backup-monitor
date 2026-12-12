@@ -66,12 +66,13 @@ After the first run, open **Coverage** and try restoring a file. Change folders 
 ## Features
 
 - **Schedule** runs backups periodically even when the window is closed. Adjust the interval, retention and monthly checks, or repair a missing job.
-- **Overview** shows upload progress and the next run. The menu bar flags a late, incomplete or failed backup. [See what each icon means](#menu-bar-status).
-- **Coverage** shows which folders are included and why others are skipped. Select an exclusion to highlight affected files or edit the rule.
-- **Snapshots and Restore** show what changed between backups. Browse versions, check the space needed and restore into a new dated folder.
-- **Storage** tracks uploads and stored size over time. For B2, see estimated monthly cost and compare usage with the daily caps you enter.
-- **Activity** lets you filter past backups, interruptions, checks, alerts and restores by date.
-- **Security** checks Full Disk Access, Keychain, notifications and B2 permissions. Monthly checks can verify stored data and test a restore. [Alerts](#alerts) appear only on this Mac.
+- **Overview** shows upload progress, recovery test results and 30 or 90 days of backup history. The menu bar flags a late, incomplete or failed backup. [See what each icon means](#menu-bar-status).
+- **Coverage** shows which folders are included and why others are skipped. Select an exclusion to highlight affected files or drop a file onto the checker to verify its path.
+- **Snapshots and Restore** show what changed between backups. Search for deleted files, preview versions and restore into a new dated folder. [Check a file and recover it](#check-a-file-and-recover-it).
+- **Storage** tracks uploads and stored size and projects the next 30 days. For B2, see estimated monthly cost and compare usage with the daily caps you enter.
+- **Activity** lets you filter past backups, interruptions, checks, alerts and restores by date. Select **Unresolved** to see recurring tasks that still need attention.
+- **Security** checks Full Disk Access, Keychain, notifications and B2 permissions. Review monthly checks, run a recovery test or complete the offline checklist.
+- **Settings** controls startup, notification sounds and optional [external check-ins](#alerts).
 
 ## Screenshots
 
@@ -197,7 +198,7 @@ each run, and Security reads the B2 key to ask Backblaze what it may do.
 - **Folders backed up:** `~/.config/backup-monitor/backup-paths`, read by the backup script and by Coverage: folders relative to home, or `.` for the whole home folder. Backups use `--group-by host`, so a changed list still finds the previous snapshot and skips unchanged files
 - **What is skipped:** See [What is skipped](#what-is-skipped) below
 - **Scheduled jobs:** `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist`
-- **Logs the app reads:** `~/Library/Logs/restic-data/` (`status.log`, `last-*`, `current-run.jsonl`)
+- **Logs the app reads:** `~/Library/Logs/restic-data/<scope>/` (`status.log`, `last-*`, `current-run.jsonl`)
 - **Repository queries:** `restic-data <command> --json --no-lock`, which never blocks a running backup. Restores take restic's shared lock
 - **Secrets:** Login Keychain, under the item names set in the settings. The app reads the B2 key only to ask B2 what the key may do
 
@@ -233,8 +234,36 @@ apps and extensions carry them as part of the install.
 
 ## Usage
 
-Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from the files in
-[File locations](#file-locations), so the terminal commands below always agree with it.
+Start with **Overview**. A gray day means there was no recorded backup. The app can't tell
+whether the Mac was asleep. A cross marks a failure and an exclamation mark marks a warning.
+Select a day to investigate it in **Activity**. Use **Reset** to clear a date or search.
+
+### Check a file and recover it
+
+1. In **Coverage**, drop a file or folder onto **Check in Snapshot**. The tree shows what the
+   settings include. The checker looks up the exact path in this Mac's latest snapshot. A folder
+   match confirms the folder itself. Files inside it may have their own exclusions.
+2. Choose **Reveal in Latest Snapshot** to browse or **Restore** to choose a destination.
+   For a deleted file, open **Restore**, choose **Find in Snapshots** and search **All snapshots**.
+   Results stop at 250 matches. Narrow the name to see fewer results.
+3. Select a file and press Space for Quick Look (up to 50 MB). **Find Versions** groups files
+   by modification time and size. Two files with the same values can have different contents.
+   **Compare with Local File** downloads a temporary copy for a byte comparison.
+4. Review the file size and free space, then confirm the restore. The default is a new folder
+   under Downloads. Preview, comparison, recovery tests and restores can use paid downloads.
+
+**Snapshots** and **Restore** share a Mac selector and a repository menu. **Open Local Repository**
+asks for a restic folder and its password file for this session. Choose **Scheduled repository**
+to switch back. Opening a second repository leaves the scheduled destination, health and cleanup
+jobs alone. Only one repository is scheduled at a time.
+
+In **Security**, choose **Run Recovery Test** to repeat the random sample test. The offline
+checklist records your own confirmations on this Mac. Keep a copy of the
+[disaster recovery steps](#disaster-recovery) somewhere you can reach if the Mac is lost.
+
+The storage forecast uses the change since the oldest size sample in the last 30 days and
+requires at least a week of history. It projects that daily rate forward 30 days. The B2 price
+estimate covers storage at the projected size. Actual bills can include other charges.
 
 ### Menu bar status
 
@@ -247,10 +276,11 @@ Day-to-day use, upkeep and troubleshooting. Everything the app shows comes from 
 | Red dot | Failing |
 | Gray dot | No backups yet |
 
-Every state shows the cloud. A warning (orange triangle) means the last backup was saved but some files could not
-be read, or vanished while being read. Late (yellow clock) means no backup has finished in one and a half
-intervals, 90 minutes by default. Failing means the last backup failed, or none has succeeded in
-the longer of the watchdog limit and two intervals.
+The orange triangle can mean unreadable or vanished files, a missing job or a repository
+refresh problem. The clock appears after one and a half backup intervals (90 minutes by
+default). A failed backup turns the dot red, as does a gap longer than the greater of two
+intervals or the watchdog limit. An integrity check or restore test failure keeps the dot
+red until that same check passes again.
 
 Click the icon for the last and next backup, the last upload and the destination. **Back Up
 Now** starts the backup job at once, as the schedule would. **Restore Files…** opens Restore.
@@ -271,9 +301,14 @@ An alert is a notification, and an `ALERT` line in `status.log` that Activity sh
 vanish while being read (a download finishing, an app saving) are normal. The backup counts as a
 success and shows as a warning, with no alert.
 
-Alerts are local. If the Mac is off or asleep, or the app has quit, nothing tells you the
-backups stopped, and Security keeps a standing warning about it. For a stronger guarantee, have
-a service outside the Mac, such as [Healthchecks.io](https://healthchecks.io/), expect a ping after each backup.
+Local alerts cannot tell you that a powered-off Mac has missed a backup. To use your own
+external monitor, configure a missed check-in rule with the provider. In Keychain Access,
+save its HTTPS check-in URL as a generic password with the service name shown in **Settings**.
+Enable **Send check-ins** for that destination and confirm receipt with your provider.
+
+This is off by default. After a clean backup the script sends an empty HTTPS GET request.
+The provider sees the request time, URL and source IP address. The script sends no filenames,
+logs or backup contents. Delivery failures appear in Activity. Turn off the toggle to stop.
 
 ### Scheduled jobs
 
@@ -286,14 +321,14 @@ a service outside the Mac, such as [Healthchecks.io](https://healthchecks.io/), 
 
 A run that outlasts its interval makes the next one skip (`SKIP previous run still going`). A
 failed check or restore test is retried the next day, not every hour. Full restic output goes to
-`~/Library/Logs/restic-data/restic-YYYY-MM.log`. Logs older than about six months are deleted.
+`~/Library/Logs/restic-data/<scope>/restic-YYYY-MM.log`. Logs older than about six months are deleted.
 
 ### File locations
 
 - **Settings, folder list, skip rules:** `~/.config/backup-monitor/` (`config`, `backup-paths`, `excludes`, `mirror-rules`)
 - **Scripts:** `~/.local/bin/restic-data*`
 - **Jobs:** `~/Library/LaunchAgents/com.simmeringc.restic-data-{backup,watchdog}.plist`
-- **Logs and state:** `~/Library/Logs/restic-data/` (`status.log`, `restic-YYYY-MM.log`, `last-success`, `current-run.jsonl`)
+- **Logs and state:** `~/Library/Logs/restic-data/<scope>/` (`status.log`, `restic-YYYY-MM.log`, `last-success`, `current-run.jsonl`)
 - **Secrets:** Login keychain, under the item names in `config`
 - **Files the installer replaced:** `~/Library/Application Support/Backup Monitor/replaced/`
 
@@ -337,6 +372,12 @@ A new repository or password is a different repository: use **Run Setup Again**.
 same history.
 
 ### Updating
+
+Update the app and scripts together between backups. Each repository address and host name
+now gets its own log folder. The folder name is a SHA-256 digest of those two settings.
+Run `restic-data-config show` to find it. The old logs stay in `~/Library/Logs/restic-data/`.
+The first backup starts a fresh health history and can run daily and monthly maintenance.
+Existing snapshots remain available. Reusing the same address and host reuses that history.
 
 Pull the new version, then:
 
@@ -421,6 +462,7 @@ you publish the images:
 "$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
 ```
 
+Add `--portfolio` for the README.md views with simulated loaded jobs and no live audit.
 Add `--setup` to render every setup step instead, with sample answers and nothing saved. Add
 `--scale-test` to render Storage, Activity and every history range from two years of synthetic
 hourly history, and to time parsing it (`scale-test.txt`).
