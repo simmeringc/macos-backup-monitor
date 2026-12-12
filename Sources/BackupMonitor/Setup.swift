@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension BackupModel {
+    var settingsBusy: Bool { isBackingUp || startingBackup || recoveryRunning || restoreJob != nil }
+}
+
 /// The installer that ships inside the app (Contents/Resources/backup/install.sh) and what it
 /// reports. The app runs the same script a terminal would, so there is one way to install.
 enum Setup {
@@ -8,7 +12,7 @@ enum Setup {
         let kind: String, name: String, state: String, detail: String
         var id: String { kind + "/" + name }
         /// States that need the installer (or the settings) to be fixed.
-        var needsAttention: Bool { ["missing", "outdated", "edited", "not-loaded", "example", "invalid"].contains(state) }
+        var needsAttention: Bool { ["missing", "outdated", "edited", "not-loaded", "pending", "example", "invalid"].contains(state) }
     }
 
     enum Summary: String, Sendable {
@@ -20,6 +24,15 @@ enum Setup {
         var summary: Summary = .unknown
         var version = "unknown"
         var installedVersion = "none"
+        var reloadPending: Bool { items.contains { $0.kind == "job" && $0.state == "pending" } }
+    }
+
+    static let busyMessage = "Wait for the backup or restore to finish before changing settings."
+    static let pendingMessage = "The new schedule is not active yet. After the backup finishes, choose Update in Schedule."
+
+    /// A deferred reload can exit successfully while launchd keeps the previous schedule.
+    static func reloadDeferred(_ output: String) -> Bool {
+        output.split(separator: "\n").contains { $0.split(whereSeparator: \.isWhitespace).first == "waiting" }
     }
 
     /// The bundled installer, or nil outside an app bundle (swift run, tests).
@@ -51,8 +64,7 @@ enum Setup {
         return parse(result.output)
     }
 
-    /// Installs or updates the scripts and jobs. Safe to run any time: it changes only what
-    /// differs and waits for a running backup before reloading its job.
+    /// The caller holds SettingsLock through the installer, including any job reload.
     static func install() async -> Shell.Result? {
         guard let installer else { return nil }
         return await Shell.run(installer.path(percentEncoded: false), ["install"])
@@ -68,6 +80,7 @@ struct SetupSection: View {
     @State private var output: String?
     @State private var showOutput = false
     @State private var editing = false
+    @State private var failure: String?
 
     var body: some View {
         Section {
@@ -75,7 +88,13 @@ struct SetupSection: View {
                 Text("The installer ships inside the app bundle. Build the app with scripts/build-app.sh, or run backup/install.sh from the repository.")
                     .foregroundStyle(.secondary)
             } else if let report {
-                LabeledContent("Scripts and jobs") { summaryLabel(report.summary) }
+                LabeledContent("Scripts and jobs") {
+                    if report.reloadPending {
+                        Label("Schedule update pending", systemImage: "clock").foregroundStyle(.orange)
+                    } else {
+                        summaryLabel(report.summary)
+                    }
+                }
                 ForEach(report.items.filter(\.needsAttention)) { item in
                     LabeledContent {
                         Text(stateText(item.state)).foregroundStyle(.orange)
@@ -87,19 +106,27 @@ struct SetupSection: View {
                 LabeledContent("Version", value: report.installedVersion == report.version
                                ? report.version : "\(report.version) in this app, \(report.installedVersion) installed")
                 HStack(spacing: 12) {
-                    if report.summary == .needsConfig {
-                        Button("Set Up…") { model.setupActive = true }
-                    } else {
-                        Button("Edit Settings…") { editing = true }.disabled(!Paths.config.found)
-                        Button(actionTitle(report.summary)) { Task { await install() } }
-                            .disabled(running)
+                    Group {
+                        if report.summary == .needsConfig {
+                            Button("Set Up…") { model.setupActive = true }
+                        } else {
+                            Button("Edit Settings…") { editing = true }.disabled(!Paths.config.found)
+                            Button(actionTitle(report.summary)) { Task { await install() } }
+                        }
+                        Button("Run Setup Again…") { model.setupActive = true }
                     }
-                    Button("Run Setup Again…") { model.setupActive = true }
-                        .disabled(model.recoveryRunning || model.isBackingUp || model.restoreJob != nil)
+                    .disabled(running || model.settingsBusy)
                     Button("Open Settings Folder") { openSettings() }
                     if running { ProgressView().controlSize(.small) }
                 }
                 .buttonStyle(.link)
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                } else if report.reloadPending {
+                    Text(Setup.pendingMessage).foregroundStyle(.secondary)
+                } else if model.settingsBusy && !running {
+                    Text(Setup.busyMessage).foregroundStyle(.secondary)
+                }
                 if let output {
                     DisclosureGroup("Installer output", isExpanded: $showOutput) {
                         ScrollView([.vertical, .horizontal]) {
@@ -123,19 +150,36 @@ struct SetupSection: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .task { report = await Setup.status() }
-        .sheet(isPresented: $editing, onDismiss: { Task { report = await Setup.status() } }) {
+        .sheet(isPresented: $editing, onDismiss: { failure = nil; Task { report = await Setup.status() } }) {
             SettingsEditor().environment(model)
         }
     }
 
     private func install() async {
+        guard !running, !model.settingsBusy else { return }
         running = true
-        let result = await Setup.install()
-        output = result.map { ($0.output + $0.errorOutput).trimmingCharacters(in: .whitespacesAndNewlines) }
-        showOutput = result?.status != 0
+        defer { running = false }
+        failure = nil
+        output = nil
+        do {
+            let lock = try SettingsLock.acquire(home: Paths.home)
+            defer { lock.release() }
+            guard let result = await Setup.install() else {
+                failure = "The installer is missing. Reinstall Restic Pilot to update the jobs."
+                return
+            }
+            output = (result.output + result.errorOutput).trimmingCharacters(in: .whitespacesAndNewlines)
+            showOutput = result.status != 0
+            if result.status != 0 {
+                failure = "The installer stopped. Check the output below and try again."
+            } else if Setup.reloadDeferred(result.output) {
+                failure = Setup.pendingMessage
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
         report = await Setup.status()
         await model.refresh()
-        running = false
     }
 
     private func openSettings() {
@@ -177,6 +221,7 @@ struct SetupSection: View {
         case "outdated": "Older version"
         case "edited": "Edited by hand"
         case "not-loaded": "Not loaded"
+        case "pending": "Reload pending"
         case "example": "Still the example"
         case "invalid": "Does not load"
         default: state

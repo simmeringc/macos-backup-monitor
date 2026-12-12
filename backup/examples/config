@@ -42,7 +42,9 @@ KEEP_DAILY="90d"
 CHECK_SUBSET="5%"
 
 # Monthly restore test: how many files to restore and compare, from a folder the backup includes
-# that macOS privacy controls do not protect (not Desktop, Documents or Downloads).
+# that macOS privacy controls do not protect (avoid Desktop, Documents and Downloads).
+# If selected roots omit the default ~/.config, sample eligible files under those roots.
+# A custom test directory is always respected. Every requested comparison must pass.
 RESTORE_TEST_DIR="$HOME/.config"
 RESTORE_TEST_FILES="3"
 

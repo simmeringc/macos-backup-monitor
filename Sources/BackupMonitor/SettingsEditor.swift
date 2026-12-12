@@ -55,10 +55,12 @@ struct SettingsEditor: View {
                         Text(Paths.config.repository).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                     }
                     Button("Change Storage or Password…") {
+                        guard !saving, !model.settingsBusy else { return }
                         dismiss()
                         model.setupActive = true
                     }
                     .buttonStyle(.link)
+                    .disabled(model.settingsBusy)
                 } header: {
                     Text("Repository")
                 } footer: {
@@ -84,36 +86,50 @@ struct SettingsEditor: View {
                 } footer: {
                     SectionNote("Once a month restic downloads this share of the backup and verifies it, then restores a few files and compares them with the originals. Downloads can cost money, so keep the share small.")
                 }
-                if showProblems && !problems.isEmpty || failure != nil {
+                if showProblems && !problems.isEmpty {
                     Section {
-                        ProblemList(problems: showProblems ? problems : [])
-                        if let failure { Label(failure, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
+                        ProblemList(problems: problems)
                     }
                 }
             }
             .formStyle(.grouped)
+            .disabled(saving)
             Divider()
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.top, 12)
+            } else if model.settingsBusy && !saving {
+                Text(Setup.busyMessage).foregroundStyle(.secondary).padding(.top, 12)
+            }
             HStack {
                 if saving { ProgressView().controlSize(.small); Text("Saving and updating the jobs…").foregroundStyle(.secondary) }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Button("Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(saving)
+                    .disabled(saving || model.settingsBusy)
             }
             .controlSize(.large)
             .padding(16)
         }
         .frame(width: 620, height: 720)
+        .interactiveDismissDisabled(saving)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func save() async {
+        guard !saving, !model.settingsBusy else { return }
         guard problems.isEmpty else { showProblems = true; return }
+        guard Setup.installer != nil else {
+            failure = "The installer is missing. Open the installed app to save your settings."
+            return
+        }
         saving = true
         failure = nil
         defer { saving = false }
         do {
+            let lock = try SettingsLock.acquire(home: Paths.home)
+            defer { lock.release() }
             let home = Paths.home.path(percentEncoded: false).replacingOccurrences(of: "/$", with: "", options: .regularExpression)
             let text = try String(contentsOf: Paths.configFile, encoding: .utf8)
             var values: [(String, String)] = [("RESTIC_HOST", answers.host.trimmingCharacters(in: .whitespaces)),
@@ -125,29 +141,30 @@ struct SettingsEditor: View {
             if answers.keepAllDays != original.keepAllDays { values.append(("KEEP_HOURLY", "\(answers.keepAllDays)d")) }
             if answers.keepDailyDays != original.keepDailyDays { values.append(("KEEP_DAILY", "\(answers.keepDailyDays)d")) }
             let updated = try ConfigWriter.update(text, with: values, home: home)
-            if updated != text { try Self.write(updated, to: Paths.configFile, mode: 0o600) }
-            if answers.wholeHome != original.wholeHome || answers.folders != original.folders {
-                try Self.write(answers.backupPathsText, to: Paths.backupPathsFile, mode: 0o644)
+            let foldersChanged = answers.wholeHome != original.wholeHome || answers.folders != original.folders
+            try StagedSettings(directory: Paths.configDir, config: updated == text ? nil : updated,
+                               paths: foldersChanged ? answers.backupPathsText : nil,
+                               excludes: answers.excludes == original.excludes ? nil : answers.excludesText).apply()
+            // The schedule lives in launchd. Keep the lock until the installer reloads the job.
+            guard let result = await Setup.install() else {
+                failure = "Settings were saved, but the installer is missing. Reinstall Restic Pilot to update the jobs."
+                return
             }
-            if answers.excludes != original.excludes {
-                try Self.write(answers.excludesText, to: Paths.excludesFile, mode: 0o644)
+            if result.status != 0 {
+                let reason = result.errorOutput.split(separator: "\n").first.map(String.init) ?? "exit \(result.status)"
+                failure = "Settings were saved, but the jobs were not updated. \(reason)"
+                return
+            }
+            if Setup.reloadDeferred(result.output) {
+                failure = Setup.pendingMessage
+                return
             }
         } catch {
             failure = "The settings could not be saved: \(error.localizedDescription)"
-            return
-        }
-        // The schedule lives in the backup job's plist, so the installer rewrites and reloads it.
-        if let result = await Setup.install(), result.status != 0 {
-            let reason = result.errorOutput.split(separator: "\n").first.map(String.init) ?? "exit \(result.status)"
-            failure = "The settings were saved, but the jobs were not updated: \(reason)"
             return
         }
         await model.refresh()
         dismiss()
     }
 
-    private static func write(_ text: String, to url: URL, mode: Int) throws {
-        try Data(text.utf8).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path(percentEncoded: false))
-    }
 }

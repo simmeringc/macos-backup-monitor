@@ -46,7 +46,9 @@ final class SetupFlow {
         let keyID = await environment.secrets.exists(config.keychainKeyID)
         let key = await environment.secrets.exists(config.keychainKey)
         answers.keySaved = keyID && key
-        answers.passwordSaved = await environment.secrets.exists(config.keychainRepoPassword)
+        if !answers.usesPasswordFile {
+            answers.passwordSaved = await environment.secrets.exists(config.keychainRepoPassword)
+        }
     }
 
     func recheckRestic() { resticPath = SetupEnvironment.findRestic() }
@@ -85,7 +87,7 @@ final class SetupFlow {
     }
 
     func run(model: BackupModel) async {
-        guard !running else { return }
+        guard !running, !model.settingsBusy else { return }
         running = true
         failure = nil
         tasks = [:]
@@ -98,6 +100,8 @@ final class SetupFlow {
             await model.refresh()
         } catch {
             failure = error
+            // A later failure does not undo "restic init". Retry against the new repository.
+            if tasks[.repository] == .done, answers.choice == .create { answers.choice = .connect }
         }
         running = false
     }
@@ -153,6 +157,9 @@ struct SetupWizard: View {
             if flow.rerun && !flow.finished {
                 Button("Cancel", role: .cancel) { onClose() }.disabled(flow.running)
             }
+            if flow.step == .finish, model.settingsBusy, !flow.running, !flow.finished {
+                Text(Setup.busyMessage).foregroundStyle(.secondary)
+            }
             // The step's problems sit by the button that found them, so they are never scrolled away.
             if flow.showProblems && flow.step != .finish {
                 ProblemList(problems: flow.step == .welcome && flow.resticPath == nil
@@ -170,7 +177,7 @@ struct SetupWizard: View {
                 } else {
                     Button(flow.failure == nil ? "Set Up" : "Try Again") { Task { await flow.run(model: model) } }
                         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                        .disabled(flow.running || !flow.answers.allProblems(home: flow.environment.home).isEmpty)
+                        .disabled(flow.running || model.settingsBusy || !flow.answers.allProblems(home: flow.environment.home).isEmpty)
                 }
             case .welcome:
                 Button("Get Started") { flow.goForward() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
@@ -417,14 +424,19 @@ private struct PasswordPage: View {
                     ForEach(SetupAnswers.Choice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.radioGroup)
+                .disabled(answers.usesPasswordFile)
             } footer: {
                 SectionNote(answers.choice == .create
                     ? "Setup creates a new, empty repository at the location you chose."
                     : "Use this to move to a new Mac or to set up again. Setup checks the password before it saves anything.")
             }
             Section {
-                SecureField("Password", text: $answers.password,
-                            prompt: Text(answers.choice == .connect && answers.passwordSaved ? "Saved in Keychain" : "Required"))
+                if answers.usesPasswordFile {
+                    LabeledContent("Password", value: "Configured password file")
+                } else {
+                    SecureField("Password", text: $answers.password,
+                                prompt: Text(answers.choice == .connect && answers.passwordSaved ? "Saved in Keychain" : "Required"))
+                }
                 if answers.choice == .create {
                     SecureField("Confirm password", text: $answers.confirmation)
                     HStack {
@@ -444,7 +456,9 @@ private struct PasswordPage: View {
             } header: {
                 Text("Password")
             } footer: {
-                SectionNote("Saved in your login keychain so backups run on their own. Keep a second copy somewhere safe, such as a password manager or a printed sheet; \"Second copy kept in\" is shown in Security as a reminder.")
+                SectionNote(answers.usesPasswordFile
+                    ? "Setup uses the same password file as scheduled backups and leaves it unchanged. To use another source, change RESTIC_PASSWORD_FILE in the config file and reopen setup."
+                    : "Saved in your login keychain so backups run on their own. Keep a second copy somewhere safe. Security shows the location as a reminder.")
             }
             if answers.choice == .create {
                 Section {
@@ -622,18 +636,21 @@ struct ScheduleFields: View {
             SectionNote("Counted from when the last backup finished. A backup also runs when you log in, so one missed while the Mac was off catches up.")
         }
         Section {
-            LabeledContent("Keep every backup for") {
-                Stepper(value: $answers.keepAllDays, in: 1...365) { Text(days(answers.keepAllDays)).monospacedDigit() }
+            LabeledContent("Keep one backup per hour for") {
+                Stepper(value: $answers.keepAllDays, in: 1...365) {
+                    Text(BackupConfig.describe(answers.hourlyRetention)).monospacedDigit()
+                }
             }
-            LabeledContent("Then keep one a day for") {
-                Stepper(value: $answers.keepDailyDays, in: 1...3650, step: answers.keepDailyDays >= 60 ? 30 : 7) {
-                    Text(days(answers.keepDailyDays)).monospacedDigit()
+            LabeledContent("Keep one backup per day for") {
+                Stepper(value: $answers.keepDailyDays, in: 1...3650,
+                        step: answers.keepDailyDays >= 60 ? 30 : (answers.keepDailyDays >= 7 ? 7 : 1)) {
+                    Text(BackupConfig.describe(answers.dailyRetention)).monospacedDigit()
                 }
             }
         } header: {
             Text("History")
         } footer: {
-            SectionNote("You can go back to any backup from the last \(days(answers.keepAllDays)), and to one a day for \(days(answers.keepDailyDays)). Older ones are removed.")
+            SectionNote("Daily cleanup keeps the last backup in each hour and day within these periods. If you back up more often, earlier versions from the same hour may be removed.")
         }
         Section {
             LabeledContent("Alert after") {
@@ -648,10 +665,6 @@ struct ScheduleFields: View {
         }
     }
 
-    private func days(_ count: Int) -> String {
-        if count % 365 == 0 { return "\(count / 365) year\(count == 365 ? "" : "s")" }
-        return "\(count) day\(count == 1 ? "" : "s")"
-    }
 }
 
 private struct AccessPage: View {
@@ -759,7 +772,7 @@ private struct FinishPage: View {
                     LabeledContent("This Mac", value: answers.host)
                     LabeledContent("Back up", value: answers.wholeHome ? "Whole home folder" : answers.folders.map { "~/\($0)" }.joined(separator: ", "))
                     LabeledContent("Schedule", value: BackupConfig.describeInterval(answers.intervalMinutes).capitalizedFirst)
-                    LabeledContent("History", value: "Every backup for \(answers.keepAllDays) days, one a day for \(answers.keepDailyDays) days")
+                    LabeledContent("History", value: "Hourly for \(BackupConfig.describe(answers.hourlyRetention)), daily for \(BackupConfig.describe(answers.dailyRetention))")
                 }
                 if !flow.rerun && !started {
                     Section {

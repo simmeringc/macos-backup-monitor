@@ -925,6 +925,7 @@ struct ExcludeRules: Sendable {
 /// The "Exclusions" section under the Coverage tree: every block of the excludes file in plain
 /// words, with how many folders or files it skips. The button at the right of a block highlights the matching rows.
 private struct ExclusionsSection: View {
+    @Environment(BackupModel.self) private var model
     @State private var showUnused = false
     let groups: [ExclusionGroup]
     let counted: Bool
@@ -991,6 +992,8 @@ private struct ExclusionsSection: View {
                     Button("Clear highlight") { selected = nil }.buttonStyle(.link)
                 }
                 Button("Edit…", action: edit).buttonStyle(.link)
+                    .disabled(model.settingsBusy)
+                    .help(model.settingsBusy ? "Wait for the current job to finish before editing." : "Edit skip rules")
                     .help("Open Edit Settings at the skip rules")
             }
             .textCase(nil)

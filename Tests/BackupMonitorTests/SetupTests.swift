@@ -22,4 +22,12 @@ import Testing
     @Test func unknownSummaryWhenTheOutputIsEmpty() {
         #expect(Setup.parse("").summary == .unknown)
     }
+
+    @Test func pendingJobIsVisibleEvenWhenFilesAreCurrent() {
+        let report = Setup.parse("job\tbackup\tpending\t\nsummary\tstate\toutdated\t\n")
+        #expect(report.reloadPending)
+        #expect(report.items.filter(\.needsAttention).map(\.name) == ["backup"])
+        #expect(Setup.reloadDeferred("  waiting  backup: a backup is running\nDone."))
+        #expect(!Setup.reloadDeferred("  loaded  backup\nDone."))
+    }
 }

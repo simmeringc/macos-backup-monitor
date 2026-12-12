@@ -99,7 +99,10 @@ for mode in now later; do
 # usage: launchctl print|enable|bootstrap|bootout ...; state lives next to this script
 D=${0:A:h}/state
 case $1 in
-  print) [[ -e $D/loaded-${2:t} ]] ;;
+  print)
+    [[ -e $D/loaded-${2:t} ]] || exit 1
+    if [[ -e $D/running ]]; then print "    state = running"; fi
+    ;;
   bootstrap) cp "$3" "$D/booted-${3:t}"; : > "$D/loaded-${${3:t}%.plist}" ;;
   bootout) rm -f "$D/loaded-${2:t}" ;;
 esac
@@ -118,6 +121,23 @@ STUB
     if [[ $mode == now ]]; then [[ $booted == true ]] || fail "the first backup should start at load: $booted"
     else [[ $booted == false ]] || fail "--no-first-run should load with RunAtLoad off: $booted"; fi
   done
+  if [[ $mode == later ]]; then
+    label=com.simmeringc.restic-data-backup
+    print 'BACKUP_INTERVAL_MINUTES="30"
+RESTIC_REPOSITORY="/tmp/test-repo"
+RESTIC_PASSWORD_FILE="$HOME/fixture"' >> "$H/.config/backup-monitor/config"
+    touch "$H/state/running" "$H/fixture"
+    mock_inst() { HOME=$H BACKUP_MONITOR_CONFIG_DIR= BACKUP_MONITOR_LAUNCHCTL=$H/launchctl "$SRC/install.sh" "$@"; }
+    mock_inst install >/dev/null || fail "could not save deferred schedule"
+    report=$(mock_inst status --porcelain || true)
+    [[ $report == *$'job\t'$label$'\tpending'* && $report == *$'summary\tstate\toutdated'* ]] || fail "pending reload not reported: $report"
+    [[ $(/usr/libexec/PlistBuddy -c 'Print :StartInterval' "$H/state/booted-$label.plist") == 3600 ]] || fail "interrupted active job"
+    rm "$H/state/running"
+    mock_inst install --no-first-run >/dev/null || fail "could not retry schedule change"
+    mock_inst status >/dev/null || fail "pending marker not cleared"
+    [[ $(/usr/libexec/PlistBuddy -c 'Print :StartInterval' "$H/state/booted-$label.plist") == 1800 ]] || fail "retry left old schedule active"
+    ok "a deferred schedule stays pending until the new interval is loaded"
+  fi
   leftovers=("${TMPDIR:-/tmp}"/backup-monitor-load.*(N))
   (( ! $#leftovers )) || fail "a temporary plist was left behind ($mode)"
   rm -rf -- "$H"

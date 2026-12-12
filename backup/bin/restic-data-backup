@@ -22,10 +22,21 @@
 #   SKIP  previous run still going
 # Full restic output goes to restic-YYYY-MM.log. Alerts go through restic-data-notify.
 
+# Take the same POSIX record lock as setup before reading any settings. Keep the
+# descriptor open until exit. A launchd RunAtLoad may arrive while setup finishes.
+STATE="$HOME/Library/Logs/restic-data"
+mkdir -p "$STATE" || exit 1
+zmodload zsh/system || exit 1
+: >> "$STATE/.settings-lock" || exit 1
+if ! zsystem flock -t 15 -f settings_fd "$STATE/.settings-lock"; then
+  print -u2 "Backup skipped: another backup or settings update still holds the lock."
+  exit 1
+fi
 source "${0:A:h}/restic-data-config" || exit 1
+export BM_EXPECTED_SCOPE="${BM_SCOPE%% *}"
 STATUS="$LOGDIR/status.log"
 FULL="$LOGDIR/restic-$(date +%Y-%m).log"
-LOCK="$HOME/Library/Logs/restic-data/.running"   # shared with install.sh across destinations
+LOCK="$STATE/.running"   # shared with install.sh across destinations
 RESTIC="$BIN_DIR/restic-data"
 mkdir -p "$LOGDIR" || exit 1
 # launchd starts the next run an hour after this one exits, so record when it exits (even a skip).
@@ -46,7 +57,7 @@ trap 'rmdir "$LOCK" 2>/dev/null; date +%s > "$LOGDIR/last-finish"' EXIT
 # What gets backed up: one folder per line in the shared paths file (also read by Restic Pilot),
 # relative to the home folder. "." is the whole home folder.
 PATHS=()
-while IFS= read -r entry; do
+while IFS= read -r entry || [[ -n "$entry" ]]; do
   [[ -z "$entry" || "$entry" == \#* ]] && continue
   if [[ "$entry" == "." ]]; then PATHS+=("$HOME"); else PATHS+=("$HOME/$entry"); fi
 done < "$PATHS_FILE"
@@ -117,16 +128,25 @@ elif (( rc == 3 )); then
   unreadable=$(( total - vanished ))
   if (( unreadable == 1 )); then files="1 file"; elif (( unreadable > 1 )); then files="$unreadable files"; else files="Some files"; fi
   line "WARN $sum  ${dur}s  \"$files unreadable: ${first:-see ${FULL:t}}\""
-  date +%s > "$LOGDIR/last-success"
   if (( denied > 0 )); then
     notify "Backup incomplete" "$files could not be read (permission denied). Re-grant Full Disk Access to restic."
   else
     notify "Backup incomplete" "$files could not be read: ${first:-details in ${FULL:t}}"
   fi
+  # Preserve the last complete backup and defer retention until a complete run.
+  exit 3
 else
   line "FAIL exit $rc  no snapshot  \"${err:-see ${FULL:t}}\""
   notify "Backup failed" "${err:-Unknown error (exit $rc)}. Last good backup: $(lastgood)."
   exit $rc
+fi
+
+# A manual edit can bypass setup's lock. The wrapper checks the pinned scope
+# again on every invocation, including the one that applies retention.
+if ! ( unset RESTIC_REPOSITORY RESTIC_HOST; source "$BIN_DIR/restic-data-config" ) 2>>"$FULL"; then
+  line "FAIL forget+prune  \"settings changed or unavailable; maintenance skipped\""
+  notify "Maintenance skipped" "Backup settings changed or became unavailable during this run."
+  exit 1
 fi
 
 # Opt in per destination. No paths, status text or response body enter the log.

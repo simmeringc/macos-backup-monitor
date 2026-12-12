@@ -27,7 +27,9 @@ struct ScheduleView: View {
                 DisclosureGroup(isExpanded: isOpen("backup")) {
                     JobFiles(scripts: BackupScript.backupJob, files: files)
                 } label: {
-                    JobRow(title: "Backup", detail: "launchd starts it \(Paths.config.schedule) and at login; it runs the daily cleanup and the monthly check and restore test when they are due",
+                    JobRow(title: "Backup", detail: model.schedulePending
+                           ? "The new schedule is waiting to load. Choose Update after the current backup finishes."
+                           : "Configured to run \(Paths.config.schedule) and at login, with daily cleanup and monthly checks and restore tests.",
                            label: Paths.backupJob, state: model.backupJob, scripts: BackupScript.backupJob, files: files)
                 }
                 DisclosureGroup(isExpanded: isOpen("watchdog")) {
@@ -55,7 +57,7 @@ struct ScheduleView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section("Retention") {
-                LabeledContent("Every backup", value: "kept \(BackupConfig.describe(Paths.config.keepHourly))")
+                LabeledContent("One per hour", value: "kept \(BackupConfig.describe(Paths.config.keepHourly))")
                 LabeledContent("One a day", value: "kept \(BackupConfig.describe(Paths.config.keepDaily))")
                 LabeledContent("After that", value: "hidden in B2 for the bucket's lifecycle period, then deleted")
                 LabeledContent("Data check", value: "monthly, \(Paths.config.checkSubset) re-downloaded")
@@ -122,6 +124,8 @@ private struct JobRow: View {
                     Label("Not loaded", systemImage: "xmark.circle.fill").foregroundStyle(.red)
                 } else if state.running {
                     Label("Running", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.blue)
+                } else if label == Paths.backupJob, state.lastExit == 3 {
+                    Label("Last backup incomplete", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 } else if let exit = state.lastExit, exit != 0 {
                     Label("Last run failed (\(exit))", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 } else {

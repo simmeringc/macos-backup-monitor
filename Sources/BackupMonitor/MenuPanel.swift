@@ -16,6 +16,7 @@ struct MenuPanel: View {
             openWindow(id: "main")
             NSApp.activate()
         }
+        .disabled(model.settingsBusy)
     }
 
     private var status: some View {
@@ -57,6 +58,7 @@ struct MenuPanel: View {
     }
 
     private var nextBackup: String {
+        if model.schedulePending { return "Schedule update pending" }
         if model.isBackingUp {
             let interval = BackupConfig.intervalLength(Paths.config.backupIntervalMinutes)
             return "\(interval.capitalizedFirst) after this run"
@@ -67,11 +69,11 @@ struct MenuPanel: View {
 
     private var facts: some View {
         VStack(spacing: 10) {
-            FactRow(icon: "clock", label: "Last backup", value: model.lastSuccess.map {
+            FactRow(icon: "clock", label: model.lastSavedIncomplete ? "Last success" : "Last backup", value: model.lastSuccess.map {
                 "\(Format.clock($0)) · \(Format.relative($0).lowercased())"
             } ?? "Never")
-            if let saved = model.runs.first(where: { $0.kind == .backup && $0.snapshot != nil }) {
-                FactRow(icon: "arrow.up.circle", label: "Last upload", value: saved.menuUpload)
+            if let saved = model.lastSavedBackup {
+                FactRow(icon: "arrow.up.circle", label: model.lastSavedIncomplete ? "Partial upload" : "Last upload", value: saved.menuUpload)
                     .help("Compressed data added to the repository by the last saved backup.")
             }
             FactRow(icon: "calendar", label: "Next backup", value: nextBackup)
@@ -100,7 +102,7 @@ struct MenuPanel: View {
                         Label(model.startingBackup ? "Starting…" : "Back Up Now", systemImage: "arrow.clockwise.circle")
                             .frame(maxWidth: .infinity)
                     }
-                    .disabled(model.startingBackup || model.recoveryRunning)
+                    .disabled(model.startingBackup || model.recoveryRunning || model.setupActive)
                 }
                 Button {
                     model.requestedSection = .restore

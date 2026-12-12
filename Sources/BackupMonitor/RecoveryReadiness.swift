@@ -117,6 +117,10 @@ extension BackupModel {
         let result = await Shell.run(Paths.binDir.appending(path: "restic-data-restore-test").path, [])
         await refresh()
         guard Paths.config.scope == scope else { return }
-        recoveryMessage = result.status == 0 ? "Sample matched the originals." : "Test failed. See verification history or check the installed scripts."
+        recoveryMessage = switch result.status {
+        case 0: "Sample matched the originals."
+        case 4: "Restore test incomplete. Check the sample size and folder in verification history."
+        default: "Test failed. See verification history or check the installed scripts."
+        }
     }
 }

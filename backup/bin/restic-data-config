@@ -34,6 +34,12 @@ source "$BM_CONFIG" || { return 1 2>/dev/null || exit 1; }
 BIN_DIR="${${(%):-%x}:A:h}"
 # Keep evidence from different destinations and hosts separate. Match BackupConfig.scope.
 BM_SCOPE=$(printf '%s\0%s' "$RESTIC_REPOSITORY" "$RESTIC_HOST" | /usr/bin/shasum -a 256) || return 1
+# A scheduled job pins its repository and host before starting any child commands.
+# Never let a later settings edit redirect one step (especially cleanup) elsewhere.
+if [[ -n "$BM_EXPECTED_SCOPE" && "$BM_EXPECTED_SCOPE" != "${BM_SCOPE%% *}" ]]; then
+  print -u2 "restic-data: repository or host changed during the run"
+  return 1 2>/dev/null || exit 1
+fi
 LOGDIR="$HOME/Library/Logs/restic-data/${BM_SCOPE%% *}"
 PATHS_FILE="$BM_CONFIG_DIR/backup-paths"
 EXCLUDES="$BM_CONFIG_DIR/excludes"

@@ -37,9 +37,11 @@ actor TaskLog {
             try "skip me\n".write(to: home.appending(path: "Documents/scratch.tmp"), atomically: true, encoding: .utf8)
             // The monthly restore test, which runs after the first backup, compares files of 1 KB or
             // more that are older than the snapshot.
-            let settings = home.appending(path: ".config/app.conf")
-            try String(repeating: "setting=1\n", count: 400).write(to: settings, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-86_400)], ofItemAtPath: settings.path(percentEncoded: false))
+            for index in 1...3 {
+                let settings = home.appending(path: ".config/app-\(index).conf")
+                try String(repeating: "setting=\(index)\n", count: 400).write(to: settings, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-86_400)], ofItemAtPath: settings.path(percentEncoded: false))
+            }
         }
 
         func environment(secrets: MemorySecrets, restic: String) -> SetupEnvironment {
@@ -103,7 +105,7 @@ actor TaskLog {
         #expect(backup.status == 0, "\(status)\n\(backup.errorOutput)")
         #expect(status.contains("START backup home"))
         #expect(status.contains("OK   snapshot "))
-        #expect(status.contains("OK   restore test"), "\(status)")
+        #expect(status.contains("OK   restore test  3 files matched"), "\(status)")
         let alerts = try? String(contentsOf: box.home.appending(path: "alerts"), encoding: .utf8)
         #expect(alerts == nil, "no alert should go out: \(alerts ?? "")")
 
@@ -165,6 +167,11 @@ actor TaskLog {
         let secrets = MemorySecrets()
         var environment = box.environment(secrets: secrets, restic: restic)
         environment.passwordFile = nil
+        // The real installer checks Keychain item presence for this mode, even with --no-load.
+        let installer = box.root.appending(path: "install.sh")
+        try "#!/bin/zsh\nexit 0\n".write(to: installer, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installer.path)
+        environment.backupFolder = box.root
         try await SetupRunner(answers: box.answers(.create, password: "a keychain password"), environment: environment).run { _, _ in }
         #expect(await secrets.items == ["restic-data-repo": "a keychain password"])
         let config = BackupConfig.load(from: box.home.appending(path: ".config/backup-monitor/config"), home: box.home)
@@ -183,6 +190,105 @@ actor TaskLog {
             #expect(error.task == .restic)
             #expect(error.message.contains("brew install restic"))
         }
+    }
+
+    @Test func setupLockStopsChangesBeforeOpeningARepository() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let secrets = MemorySecrets()
+        let environment = box.environment(secrets: secrets, restic: "/usr/bin/true")
+        let lock = try SettingsLock.acquire(home: box.home)
+        defer { lock.release() }
+        do {
+            try await SetupRunner(answers: box.answers(.create, password: "test password"), environment: environment).run { _, _ in }
+            Issue.record("setup continued despite the busy settings lock")
+        } catch {
+            #expect(error.task == .repository)
+            #expect(error.message == SettingsLock.Failure.busy.localizedDescription)
+        }
+        #expect(await secrets.items.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: environment.configDir.path))
+    }
+
+    @Test func aFailedConfigWriteRollsBackPathsAndExcludes() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let dir = box.home.appending(path: ".config")
+        let paths = dir.appending(path: "backup-paths")
+        let excludes = dir.appending(path: "excludes")
+        try "Documents\n".write(to: paths, atomically: true, encoding: .utf8)
+        try "original\n".write(to: excludes, atomically: true, encoding: .utf8)
+        let staged = try StagedSettings(directory: dir, config: "new", paths: ".\n", excludes: "changed\n")
+        // A directory in place of the final file makes the third rename fail.
+        try FileManager.default.createDirectory(at: dir.appending(path: "config"), withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try staged.apply() }
+        #expect(try String(contentsOf: paths, encoding: .utf8) == "Documents\n")
+        #expect(try String(contentsOf: excludes, encoding: .utf8) == "original\n")
+    }
+
+    @Test func aReadOnlyConnectionCannotCommitOverNewSettings() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let secrets = MemorySecrets()
+        let restic = box.root.appending(path: "restic")
+        try """
+            #!/bin/zsh
+            [[ $1 == version ]] && exit 0
+            print 'RESTIC_HOST=changed' > "$HOME/.config/backup-monitor/config"
+            """.write(to: restic, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: restic.path)
+        let environment = box.environment(secrets: secrets, restic: restic.path)
+        try FileManager.default.createDirectory(at: environment.configDir, withIntermediateDirectories: true)
+        do {
+            try await SetupRunner(answers: box.answers(.connect, password: "test password"), environment: environment).run { _, _ in }
+            Issue.record("setup overwrote the changed configuration")
+        } catch {
+            #expect(error.task == .repository)
+            #expect(error.message.contains("changed while connecting"))
+        }
+        #expect(environment.existingConfig.host == "changed")
+        #expect(await secrets.items.isEmpty)
+    }
+
+    @Test func setupReusesAConfiguredPasswordFileAndReportsDeferredInstall() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let secrets = MemorySecrets()
+        // Stub both executables. No keychain, launchd or real repository is involved.
+        let restic = box.root.appending(path: "restic")
+        let installer = box.root.appending(path: "install.sh")
+        try """
+            #!/bin/zsh
+            [[ $1 == version ]] && exit 0
+            [[ $1 == cat && $RESTIC_PASSWORD_FILE == "$HOME/test-file" && -z $RESTIC_PASSWORD ]]
+            """.write(to: restic, atomically: true, encoding: .utf8)
+        try "#!/bin/zsh\nprint '  waiting  backup: a backup is running'\n".write(to: installer, atomically: true, encoding: .utf8)
+        for tool in [restic, installer] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        }
+        let environment = SetupEnvironment(home: box.home, resticBinary: restic.path, backupFolder: box.root,
+                                           secrets: secrets, loadJobs: false)
+        try FileManager.default.createDirectory(at: environment.configDir, withIntermediateDirectories: true)
+        let file = box.home.appending(path: "test-file")
+        try "test fixture".write(to: file, atomically: true, encoding: .utf8)
+        let config = "RESTIC_PASSWORD_FILE=\"$HOME/test-file\"\nRESTIC_REPOSITORY=\"/Volumes/Test\"\n"
+        try config.write(to: environment.configDir.appending(path: "config"), atomically: true, encoding: .utf8)
+        var answers = SetupAnswers.from(config: environment.existingConfig, paths: ".\n", excludes: "")
+        #expect(answers.problems(for: .password, home: box.home).isEmpty)
+        answers.password = "different test value"
+        #expect(!answers.problems(for: .password, home: box.home).isEmpty)
+        answers.password = ""
+        do {
+            try await SetupRunner(answers: answers, environment: environment).run { _, _ in }
+            Issue.record("the deferred installation claimed success")
+        } catch {
+            #expect(error.task == .install)
+            #expect(error.message == Setup.pendingMessage)
+        }
+        #expect(await secrets.items.isEmpty)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "test fixture")
+        #expect(environment.existingConfig.passwordFile == file.path)
+        try SettingsLock.acquire(home: box.home).release()
     }
 }
 

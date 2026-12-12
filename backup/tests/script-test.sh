@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Script tests: the watchdog's age logic and the notify fallback's quoting. Everything runs in a
-# temporary home folder with a stand-in notify; it never touches the real settings, logs, Keychain
+# Script tests for the scheduler, restore checks, watchdog and notifications. Everything runs in a
+# temporary home folder with stand-in programs; it never touches the real settings, logs, Keychain
 # or launchd, and never posts a notification.
 setopt err_exit pipe_fail
 SRC=${0:A:h:h}
@@ -10,10 +10,14 @@ pass=0
 ok() { print -r -- "ok    $*"; (( pass++ )) || true; }
 fail() { print -r -- "FAIL  $*"; exit 1; }
 
-export HOME=$T/home BACKUP_MONITOR_CONFIG_DIR=$T/home/.config/backup-monitor
+export HOME=$T/home BACKUP_MONITOR_CONFIG_DIR=$T/home/.config/backup-monitor TMPDIR=$T
 mkdir -p "$HOME/.local/bin" "$BACKUP_MONITOR_CONFIG_DIR" "$HOME/Library/Logs/restic-data"
+export PATH="$HOME/.local/bin:$PATH"
+# The test watchdog always sees an idle system. Never query live processes.
+print -r -- '#!/bin/zsh
+exit 1' > "$HOME/.local/bin/pgrep"
 for f in restic-data-config restic-data-watchdog; do cp "$SRC/bin/$f" "$HOME/.local/bin/$f"; done
-# A restic path nothing is running from, so a real backup on this Mac cannot make the watchdog think restic is busy.
+# A nonexistent executable also protects the fixture from using a real installation.
 print -r -- 'RESTIC_REPOSITORY="/nonexistent/repo"
 RESTIC_HOST="test"
 RESTIC_BIN="/nonexistent/restic"
@@ -81,5 +85,81 @@ APPLESCRIPT
 )
 [[ $out == $payload ]] || fail "AppleScript arguments were not passed through as plain text: $out"
 ok "notify passes the alert text as arguments, never as script source"
+
+# Exercise the real wrapper against a stand-in executable. Keep the whole fixture
+# beneath the temporary home, and bypass caffeinate so tests never affect sleep.
+cp "$SRC/bin/restic-data" "$SRC/bin/restic-data-restore-test" "$BIN_DIR/"
+sed 's|/usr/bin/caffeinate -i ||g' "$SRC/bin/restic-data-backup" > "$BIN_DIR/restic-data-backup"
+cat > "$BIN_DIR/mock-restic" <<'MOCK'
+#!/bin/zsh
+print -r -- "$RESTIC_REPOSITORY $*" >> "$HOME/commands"
+case $1 in
+  backup)
+    zmodload zsh/system || exit 9
+    if zsystem flock -t 0 -f other "$HOME/Library/Logs/restic-data/.settings-lock" 2>/dev/null; then
+      print -r -- "settings lock missing" >> "$HOME/commands"
+      exit 9
+    fi
+    print -r -- '{"message_type":"summary","snapshot_id":"12345678","files_new":1,"files_changed":0,"data_added_packed":120}'
+    case $MODE in
+      partial) print -u2 -r -- '{"message_type":"error","error":{"message":"permission denied"}}'; exit 3 ;;
+      moved) print -r -- 'RESTIC_REPOSITORY="/nonexistent/other"' >> "$BACKUP_MONITOR_CONFIG_DIR/config" ;;
+    esac ;;
+  snapshots)
+    /usr/bin/jq -cn --arg root "$HOME/Projects" '[{id:"12345678",time:"2020-01-01T12:00:00.000Z",paths:[$root]}]' ;;
+  ls)
+    [[ $3 == --recursive ]] || exit 7
+    for file in "$HOME/Projects/"*(.); do
+      print -r -- "{\"type\":\"file\",\"size\":1024,\"path\":\"$file\"}"
+    done ;;
+  restore)
+    [[ $3 == --target && $5 == --include && $4 == "$TMPDIR"/restic-restore-test.* ]] || exit 7
+    cp "$HOME/Projects/${6:t}" "$4/" ;;
+  *) exit 8 ;;
+esac
+MOCK
+chmod +x "$BIN_DIR/"*
+print -r -- 'RESTIC_BIN="$HOME/.local/bin/mock-restic"
+RESTIC_PASSWORD_FILE="$HOME/mock-password"
+MIRROR_DIR=""' >> "$BM_CONFIG"
+mkdir -p "$HOME/Projects" "$HOME/Other Folder"
+printf '# Selected folders\nProjects\nOther Folder' > "$PATHS_FILE"
+: > "$EXCLUDES"
+print 1234 > "$LOG/last-success"
+MODE=partial "$BIN_DIR/restic-data-backup" && fail "partial backup returned success" || rc=$?
+[[ $rc == 3 && $(<$LOG/last-success) == 1234 ]] || fail "partial backup replaced last success"
+grep -q 'WARN snapshot 12345678.*1 file unreadable' "$LOG/status.log" || fail "partial snapshot was not reported"
+[[ $(wc -l < "$HOME/commands") -eq 1 ]] || fail "partial backup ran maintenance"
+grep -Fq "backup $HOME/Projects $HOME/Other Folder " "$HOME/commands" || fail "missing unterminated final folder"
+ok "a partial backup holds the settings lock, preserves last success and skips maintenance"
+ok "backup includes the final selected folder without a trailing newline"
+
+MODE=moved "$BIN_DIR/restic-data-backup" && fail "repository change was ignored" || rc=$?
+[[ $rc == 1 && $(wc -l < "$HOME/commands") -eq 2 ]] || fail "maintenance ran after a settings change"
+BM_EXPECTED_SCOPE="${BM_SCOPE%% *}" "$BIN_DIR/restic-data" snapshots 2>/dev/null && fail "wrapper accepted changed repository"
+print -r -- 'RESTIC_REPOSITORY="/nonexistent/repo"
+RESTIC_HOST="other"' >> "$BM_CONFIG"
+BM_EXPECTED_SCOPE="${BM_SCOPE%% *}" "$BIN_DIR/restic-data" snapshots 2>/dev/null && fail "wrapper accepted changed host"
+[[ $(wc -l < "$HOME/commands") -eq 2 ]] || fail "scope mismatch reached the stand-in"
+ok "the wrapper and maintenance stop when the repository or host changes"
+
+print -r -- 'RESTIC_HOST="test"
+RESTORE_TEST_FILES=2' >> "$BM_CONFIG"
+dd if=/dev/zero of="$HOME/Projects/file 1" bs=1024 count=1 2>/dev/null
+touch -t 201901010000 "$HOME/Projects/file 1"
+"$BIN_DIR/restic-data-restore-test" && fail "short restore sample passed" || rc=$?
+[[ $rc == 4 ]] && grep -q 'WARN restore test  1024 bytes.*Matched 1 of 2 files' "$LOG/status.log" || fail "missing incomplete sample count"
+cp -p "$HOME/Projects/file 1" "$HOME/Projects/file 2"
+"$BIN_DIR/restic-data-restore-test" || fail "restore test did not sample the backed-up folders"
+grep -q 'OK   restore test  2 files matched  2048 bytes' "$LOG/status.log" || fail "wrong restored file count"
+ok "selected folders provide the sample when ~/.config is absent, and every requested match is required"
+
+# The former sample size of 40 made a request for 41 impossible. Use a short
+# sample of two above, then force this case to exercise the dynamic reservoir.
+for n in {3..41}; do ln "$HOME/Projects/file 1" "$HOME/Projects/file $n"; done
+print -r -- 'RESTORE_TEST_FILES=41' >> "$BM_CONFIG"
+"$BIN_DIR/restic-data-restore-test" || fail "restore sample was capped below 41"
+grep -q 'OK   restore test  41 files matched' "$LOG/status.log" || fail "requested sample was not checked"
+ok "restore tests can check more than 40 files"
 
 print "$pass script checks passed"

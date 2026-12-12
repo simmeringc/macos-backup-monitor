@@ -90,7 +90,7 @@ enum SetupTask: Int, CaseIterable, Identifiable, Sendable {
         switch self {
         case .restic: "Check restic"
         case .repository: choice == .create ? "Create the repository" : "Connect to the repository"
-        case .secrets: "Save the password and key in Keychain"
+        case .secrets: "Check settings and save any new credentials"
         case .settings: "Write the settings"
         case .install: "Install the backup scripts and jobs"
         }
@@ -118,9 +118,28 @@ struct SetupRunner: Sendable {
 
     func run(progress: Progress) async throws(SetupFailure) {
         let restic = try await step(.restic, progress) { try await checkRestic() }
-        let keys = try await step(.repository, progress) { try await openRepository(restic: restic) }
-        try await step(.secrets, progress) { try await saveSecrets(keys) }
-        try await step(.settings, progress) { try writeSettings(restic: restic) }
+        var lock: SettingsLock?
+        defer { lock?.release() }
+        let keys = try await step(.repository, progress) {
+            if let problem = answers.problems(for: .folders, home: environment.home).first {
+                throw SetupFailure(task: .repository, message: problem)
+            }
+            // Connecting is read-only and may take a while. Only init needs the lock up front.
+            if answers.choice == .create { lock = try SettingsLock.acquire(home: environment.home) }
+            let original = environment.existingConfig
+            let keys = try await openRepository(restic: restic)
+            if lock == nil { lock = try SettingsLock.acquire(home: environment.home) }
+            guard environment.existingConfig == original else {
+                throw SetupFailure(task: .repository, message: "The settings changed while connecting. Reopen setup to continue.")
+            }
+            return keys
+        }
+        let staged = try await step(.secrets, progress) {
+            let files = try prepareSettings(restic: restic)
+            try await saveSecrets(keys)
+            return files
+        }
+        try await step(.settings, progress) { try staged.apply() }
         try await step(.install, progress) { try await install() }
     }
 
@@ -152,13 +171,20 @@ struct SetupRunner: Sendable {
         return restic
     }
 
-    struct Keys: Sendable { var keyID: String?; var key: String?; var password: String }
+    struct Keys: Sendable { var keyID: String?; var key: String?; var password: String; var passwordFile: String? }
 
     /// The secrets to use: what was typed, or what Keychain already holds when a field was left empty.
     private func keys() async throws -> Keys {
         let config = environment.existingConfig
         var keys = Keys(password: answers.password)
-        if answers.password.isEmpty, answers.passwordSaved {
+        if let file = config.passwordFile {
+            guard answers.usesPasswordFile, answers.choice == .connect, answers.password.isEmpty else {
+                throw SetupFailure(task: .repository, message: "This repository uses a password file. Reopen setup to connect with that file.")
+            }
+            keys.passwordFile = file
+        } else if answers.usesPasswordFile {
+            throw SetupFailure(task: .repository, message: "The password settings changed. Reopen setup to continue.")
+        } else if answers.password.isEmpty, answers.passwordSaved {
             guard let saved = await environment.secrets.read(config.keychainRepoPassword) else {
                 throw SetupFailure(task: .repository, message: "The saved repository password could not be read from Keychain. Enter it again.")
             }
@@ -179,7 +205,7 @@ struct SetupRunner: Sendable {
     /// restic's environment for the repository, with the secrets passed as variables.
     func resticEnvironment(_ keys: Keys) -> [String: String] {
         var env = ["RESTIC_REPOSITORY": answers.repository, "RESTIC_PASSWORD": keys.password,
-                   "RESTIC_PASSWORD_FILE": "", "RESTIC_PASSWORD_COMMAND": "", "HOME": environment.homePath]
+                   "RESTIC_PASSWORD_FILE": keys.passwordFile ?? "", "RESTIC_PASSWORD_COMMAND": "", "HOME": environment.homePath]
         let repo = answers.repository
         if repo.hasPrefix("s3:") {
             env["AWS_ACCESS_KEY_ID"] = keys.keyID ?? ""
@@ -228,11 +254,11 @@ struct SetupRunner: Sendable {
 
     private func saveSecrets(_ keys: Keys) async throws {
         let config = environment.existingConfig
-        if let file = environment.passwordFile {
+        if let file = environment.passwordFile, keys.passwordFile == nil {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data((keys.password + "\n").utf8).write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path(percentEncoded: false))
-        } else if !answers.password.isEmpty {
+        } else if keys.passwordFile == nil, !answers.password.isEmpty {
             try await environment.secrets.save(keys.password, service: config.keychainRepoPassword)
         }
         if answers.needsStorageKey {
@@ -242,25 +268,16 @@ struct SetupRunner: Sendable {
     }
 
     /// config (from the example, or the file already there), backup-paths and excludes.
-    func writeSettings(restic: String) throws {
-        let fm = FileManager.default
+    private func prepareSettings(restic: String) throws -> StagedSettings {
         let dir = environment.configDir
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let configURL = dir.appending(path: "config")
-        let base = (try? String(contentsOf: configURL, encoding: .utf8))
-            ?? environment.backupFolder.flatMap { try? String(contentsOf: $0.appending(path: "examples/config"), encoding: .utf8) }
-            ?? ""
+        let base = FileManager.default.fileExists(atPath: configURL.path)
+            ? try String(contentsOf: configURL, encoding: .utf8)
+            : environment.backupFolder.flatMap { try? String(contentsOf: $0.appending(path: "examples/config"), encoding: .utf8) } ?? ""
         let values = answers.configValues(home: environment.homePath, resticBinary: restic,
-                                          passwordFile: environment.passwordFile?.path(percentEncoded: false))
+                                          passwordFile: answers.usesPasswordFile ? nil : environment.passwordFile?.path(percentEncoded: false))
         let text = try ConfigWriter.update(base, with: values, home: environment.homePath)
-        try write(text, to: configURL, mode: 0o600)
-        try write(answers.backupPathsText, to: dir.appending(path: "backup-paths"), mode: 0o644)
-        try write(answers.excludesText, to: dir.appending(path: "excludes"), mode: 0o644)
-    }
-
-    private func write(_ text: String, to url: URL, mode: Int) throws {
-        try Data(text.utf8).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path(percentEncoded: false))
+        return try StagedSettings(directory: dir, config: text, paths: answers.backupPathsText, excludes: answers.excludesText)
     }
 
     /// The installer's arguments: `--no-load` for tests, `--no-first-run` to load the jobs without
@@ -284,5 +301,77 @@ struct SetupRunner: Sendable {
                 .map { $0.replacingOccurrences(of: "error:", with: "").trimmingCharacters(in: .whitespaces) }
             throw SetupFailure(task: .install, message: firstError.map { "The installer stopped: \($0)." } ?? "The installer stopped.", detail: detail)
         }
+        if Setup.reloadDeferred(result.output) {
+            throw SetupFailure(task: .install, message: Setup.pendingMessage)
+        }
+    }
+}
+
+/// Prepare every change on the same volume before replacing any live settings.
+/// The caller holds SettingsLock, so the backup cannot see a partial update.
+final class StagedSettings {
+    private struct Change {
+        let target: URL, staged: URL, previous: URL?
+    }
+    private let staging: URL
+    private var changes: [Change] = []
+    private var keepRecoveryCopy = false
+
+    init(directory: URL, config: String?, paths: String?, excludes: String?) throws {
+        let fm = FileManager.default
+        staging = directory.appending(path: ".settings-\(UUID().uuidString)")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        do {
+            // Install exclusions before any wider folder selection, then switch the destination last.
+            for (name, text) in [("excludes", excludes), ("backup-paths", paths), ("config", config)] {
+                guard let text else { continue }
+                let target = directory.appending(path: name)
+                let staged = staging.appending(path: name)
+                let backup = staging.appending(path: name + ".previous")
+                let existed = fm.fileExists(atPath: target.path)
+                if existed {
+                    let attributes = try fm.attributesOfItem(atPath: target.path)
+                    guard attributes[.type] as? FileAttributeType == .typeRegular, fm.isWritableFile(atPath: target.path) else {
+                        throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: target.path])
+                    }
+                    try fm.copyItem(at: target, to: backup)
+                }
+                try Data(text.utf8).write(to: staged, options: .withoutOverwriting)
+                try fm.setAttributes([.posixPermissions: name == "config" ? 0o600 : 0o644], ofItemAtPath: staged.path)
+                changes.append(Change(target: target, staged: staged, previous: existed ? backup : nil))
+            }
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    func apply() throws {
+        func replace(_ file: URL, _ target: URL) throws {
+            if rename(file.path, target.path) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        var applied: [Change] = []
+        do {
+            for change in changes {
+                try replace(change.staged, change.target)
+                applied.append(change)
+            }
+        } catch {
+            for change in applied.reversed() {
+                do {
+                    if let previous = change.previous { try replace(previous, change.target) }
+                    else { try FileManager.default.removeItem(at: change.target) }
+                } catch { keepRecoveryCopy = true }
+            }
+            if keepRecoveryCopy {
+                throw NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteUnknown.rawValue,
+                              userInfo: [NSLocalizedDescriptionKey: "Could not restore all settings. Recovery copies remain in \(staging.path)."])
+            }
+            throw error
+        }
+    }
+
+    deinit {
+        if !keepRecoveryCopy { try? FileManager.default.removeItem(at: staging) }
     }
 }

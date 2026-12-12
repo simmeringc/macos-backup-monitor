@@ -10,12 +10,17 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 20) {
                 statusCard
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
-                    StatCard(title: "Last backup", value: Format.relative(model.lastSuccess),
+                    StatCard(title: model.lastSavedIncomplete ? "Last successful backup" : "Last backup", value: Format.relative(model.lastSuccess),
                              detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
-                    StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
-                             detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
-                                 : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
-                             symbol: "calendar.badge.clock")
+                    if model.schedulePending {
+                        StatCard(title: "Next backup", value: "Update pending",
+                                 detail: "Open Schedule to apply the new interval.", symbol: "calendar.badge.clock")
+                    } else {
+                        StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
+                                 detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
+                                     : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
+                                 symbol: "calendar.badge.clock")
+                    }
                     StatCard(title: "Restore test", value: model.lastTest.map { $0.shownOutcome.label } ?? "Not yet",
                              detail: model.lastTest.map { Format.clock($0.date) + " · " + $0.summary } ?? "Monthly file comparison",
                              symbol: "checkmark.circle")
@@ -67,7 +72,7 @@ struct OverviewView: View {
         case .warning: model.lastBackupRun?.onlyVanishedFiles == true
             ? "The last backup was saved, but some files vanished while being read (deleted or moved mid-backup)."
             : "The last backup was saved, but some files couldn't be read."
-        case .late: "No backup has finished in over \(BackupModel.span(BackupModel.lateAfter(interval: Paths.jobInterval))). The next one should catch up."
+        case .late: "No successful backup in over \(BackupModel.span(BackupModel.lateAfter(interval: Paths.jobInterval))). The next one should catch up."
         case .failing: model.lastBackupRun?.outcome == .fail
             ? "The last backup failed: \(model.lastBackupRun?.summary ?? "")"
             : "No successful backup in over \(BackupModel.span(BackupModel.failingAfter(interval: Paths.jobInterval, watchdog: watchdog)))."

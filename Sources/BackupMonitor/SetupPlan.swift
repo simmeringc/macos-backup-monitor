@@ -63,6 +63,8 @@ struct SetupAnswers: Equatable, Sendable {
     var confirmation = ""
     /// A password already in Keychain; an empty password field keeps it.
     var passwordSaved = false
+    /// Existing file-backed configurations keep their password source on setup reruns.
+    var usesPasswordFile = false
     /// Where an offline copy of the password is kept, shown in Security.
     var passwordManager = ""
     var host: String
@@ -75,6 +77,20 @@ struct SetupAnswers: Equatable, Sendable {
     var keepAllDays = 7
     var keepDailyDays = 90
     var watchdogHours = 3
+    private var originalHourly: String?
+    private var originalDaily: String?
+
+    /// Preserve custom restic units unless the user changes that particular control.
+    var hourlyRetention: String {
+        if let originalHourly, keepAllDays == (Self.days(originalHourly) ?? 7) { return originalHourly }
+        return "\(keepAllDays)d"
+    }
+
+    var dailyRetention: String {
+        if let originalDaily, keepDailyDays == (Self.days(originalDaily) ?? 90) { return originalDaily }
+        return "\(keepDailyDays)d"
+    }
+
     /// Start the first backup as soon as setup finishes. Off: it starts on schedule, one interval
     /// later. Not a setting on disk; it only shapes how the jobs are loaded.
     var runFirstBackup = true
@@ -164,12 +180,15 @@ struct SetupAnswers: Equatable, Sendable {
     private var passwordProblems: [String] {
         var problems: [String] = []
         if password.contains(where: \.isNewline) { problems.append("The password cannot contain a line break.") }
-        switch choice {
-        case .create:
+        if usesPasswordFile {
+            if choice != .connect || !password.isEmpty {
+                problems.append("This repository uses a password file. Update the file before connecting.")
+            }
+        } else if choice == .create {
             if password.count < 10 { problems.append("Use a password of at least 10 characters. Suggest Password makes a strong one.") }
             else if password != confirmation { problems.append("The two passwords do not match.") }
-        case .connect:
-            if password.isEmpty && !passwordSaved { problems.append("Enter the repository's password.") }
+        } else if password.isEmpty && !passwordSaved {
+            problems.append("Enter the repository's password.")
         }
         if let unsafe = ConfigWriter.problem(with: passwordManager) { problems.append("Where you keep the password \(unsafe).") }
         return problems
@@ -189,7 +208,11 @@ struct SetupAnswers: Equatable, Sendable {
         if folders.isEmpty { return ["Add at least one folder, or back up the whole home folder."] }
         var problems: [String] = []
         for folder in folders {
-            if folder.hasPrefix("/") || folder.split(separator: "/").contains("..") {
+            if folder.hasPrefix("#") {
+                problems.append("~/\(folder) starts with # and would be treated as a comment. Choose a different folder.")
+            } else if folder.isEmpty || folder != folder.trimmingCharacters(in: .whitespaces) {
+                problems.append("Folder paths cannot be empty or start or end with whitespace.")
+            } else if folder.hasPrefix("/") || folder.split(separator: "/").contains("..") {
                 problems.append("\(folder) is not inside your home folder.")
             } else if folder.contains(where: \.isNewline) {
                 problems.append("A folder name cannot contain a line break.")
@@ -203,8 +226,12 @@ struct SetupAnswers: Equatable, Sendable {
     private var scheduleProblems: [String] {
         var problems: [String] = []
         if !(5...1440).contains(intervalMinutes) { problems.append("Back up at least once a day and at most every 5 minutes.") }
-        if !(1...365).contains(keepAllDays) { problems.append("Keep every backup for 1 to 365 days.") }
-        if keepDailyDays < keepAllDays { problems.append("Keep one backup a day for at least as long as you keep every backup.") }
+        if !(1...365).contains(keepAllDays), hourlyRetention != originalHourly {
+            problems.append("Keep hourly backups for 1 to 365 days.")
+        }
+        if keepDailyDays < keepAllDays, hourlyRetention != originalHourly || dailyRetention != originalDaily {
+            problems.append("Keep daily backups for at least as long as hourly backups.")
+        }
         if !(1...720).contains(watchdogHours) { problems.append("The alert waits 1 to 720 hours.") }
         else if watchdogHours * 60 <= intervalMinutes {
             problems.append("The alert must wait longer than the time between backups, or it goes off between runs.")
@@ -222,8 +249,8 @@ struct SetupAnswers: Equatable, Sendable {
             ("RESTIC_BIN", resticBinary),
             ("PASSWORD_MANAGER", passwordManager.trimmingCharacters(in: .whitespaces)),
             ("BACKUP_INTERVAL_MINUTES", "\(intervalMinutes)"),
-            ("KEEP_HOURLY", "\(keepAllDays)d"),
-            ("KEEP_DAILY", "\(keepDailyDays)d"),
+            ("KEEP_HOURLY", hourlyRetention),
+            ("KEEP_DAILY", dailyRetention),
             ("WATCHDOG_HOURS", "\(watchdogHours)"),
         ]
         if let passwordFile { values.append(("RESTIC_PASSWORD_FILE", passwordFile)) }
@@ -255,31 +282,36 @@ struct SetupAnswers: Equatable, Sendable {
             answers.otherRepository = repo
         }
         answers.keySaved = true
-        answers.passwordSaved = true
+        answers.usesPasswordFile = config.passwordFile != nil
+        answers.passwordSaved = !answers.usesPasswordFile
         answers.choice = .connect
         answers.passwordManager = config.passwordManager ?? ""
-        let lines = (paths ?? ".").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        answers.wholeHome = lines.isEmpty || lines == ["."]
+        // Keep significant spaces so validation can flag them instead of selecting another folder.
+        let lines = (paths ?? ".").split(separator: "\n").filter { !$0.hasPrefix("#") }.map(String.init)
+        // Only an explicit dot selects the entire home. An empty list must be fixed.
+        answers.wholeHome = lines == ["."]
         answers.folders = answers.wholeHome ? [] : lines
         answers.intervalMinutes = config.backupIntervalMinutes
         answers.keepAllDays = days(config.keepHourly) ?? 7
         answers.keepDailyDays = days(config.keepDaily) ?? 90
+        answers.originalHourly = config.keepHourly
+        answers.originalDaily = config.keepDaily
         answers.watchdogHours = config.watchdogHours
         return answers
     }
 
-    /// A restic duration in whole days ("7d", "12w", "1y"), or nil for one with hours in it.
+    /// Start the day controls at the next whole day. The original duration stays on disk until edited.
     static func days(_ duration: String) -> Int? {
-        let units: [Character: Int] = ["d": 1, "w": 7, "m": 30, "y": 365]
+        let units: [Character: Int] = ["h": 1, "d": 24, "w": 168, "m": 720, "y": 8760]
         var total = 0, number = ""
         for character in duration.lowercased() {
             if character.isNumber { number.append(character); continue }
             guard let unit = units[character], let count = Int(number) else { return nil }
+            guard count <= (Int.max - total) / unit else { return nil }
             total += count * unit
             number = ""
         }
-        return number.isEmpty && total > 0 ? total : nil
+        return number.isEmpty && total > 0 ? (total - 1) / 24 + 1 : nil
     }
 
     /// A strong password that is easy to read back and type: five groups of five letters and

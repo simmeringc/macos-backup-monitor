@@ -31,6 +31,7 @@ enum Paths {
 
     static let backupJob = "com.simmeringc.restic-data-backup"
     static let watchdogJob = "com.simmeringc.restic-data-watchdog"
+    static let pendingSchedule = home.appending(path: "Library/Application Support/Backup Monitor/reload-pending-\(backupJob)")
     /// Time between backups (BACKUP_INTERVAL_MINUTES, an hour by default).
     static var jobInterval: TimeInterval { TimeInterval(config.backupIntervalMinutes * 60) }
 

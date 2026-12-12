@@ -13,6 +13,17 @@ import Testing
         #expect(BackupModel.unresolved([success, check, failure]).isEmpty)
     }
 
+    @Test func missingSampleDoesNotClearFailedVerification() throws {
+        let failed = try run(#"2026-10-01 10:00 FAIL restore test  "mismatch""#)
+        let incomplete = try run(#"2026-10-02 10:00 WARN restore test  1024 bytes  "Matched 1 of 3 files.""#)
+        let passed = try run("2026-10-03 10:00 OK   restore test  3 files matched  4096 bytes  1s")
+        #expect(incomplete.summary == "Matched 1 of 3 files.")
+        #expect(incomplete.repositoryBytes == 1024)
+        #expect(BackupModel.unresolved([incomplete, failed]) == [failed])
+        #expect(BackupModel.unresolved([incomplete, passed, failed]) == [incomplete])
+        #expect(BackupModel.unresolved([passed, incomplete, failed]).isEmpty)
+    }
+
     @Test func scopesSeparateDestinationsAndHosts() {
         let base = BackupConfig(values: ["RESTIC_REPOSITORY": "/a"], home: "/tmp", hostName: "one")
         var changed = base
@@ -80,6 +91,19 @@ import Testing
         let last = try run(#"2026-10-07 21:02 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "2 files unreadable: lstat ~/a: no such file or directory""#)
         #expect(!last.onlyVanishedFiles)
         #expect(health(last) == .warning)
+    }
+
+    @Test func partialSnapshotDoesNotAdvancePreviousSuccess() throws {
+        let partial = try run(#"2026-10-07 21:02 WARN snapshot 1a2b3c4d  0 new, 5 changed  +10 bytes  60s  "1 file unreadable: input/output error""#)
+        let success = try run("2026-10-07 19:00 OK   snapshot c3b67e1c  0 new, 18 changed  +72522 bytes  112s")
+        let oldMarker = partial.date.addingTimeInterval(21)
+        #expect(BackupModel.successDate(marker: oldMarker, runs: [partial, success]) == success.date)
+        #expect(BackupModel.successDate(marker: oldMarker, runs: [partial]) == nil)
+        let again = try run("2026-10-07 22:00 WARN snapshot 00000001  0 new, 1 changed  +3 bytes  8s")
+        #expect(BackupModel.successDate(marker: oldMarker, runs: [again, partial, success]) == success.date)
+        let precise = success.date.addingTimeInterval(32)
+        #expect(BackupModel.successDate(marker: precise, runs: [partial, success]) == precise)
+        #expect(BackupModel.successDate(marker: precise, runs: []) == precise)
     }
 
     @Test func ageStillApplies() throws {

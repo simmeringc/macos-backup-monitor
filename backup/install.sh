@@ -104,6 +104,10 @@ render_plist() {   # render_plist <label> <output>
 
 loaded() { $LAUNCHCTL print "gui/$UID_/$1" >/dev/null 2>&1; }
 backup_running() {
+  # Includes the mirror, file checks and recovery test, even between restic commands.
+  if $LAUNCHCTL print "gui/$UID_/$BACKUP_LABEL" 2>/dev/null | grep -E '^[[:space:]]*state = running$' >/dev/null; then
+    return 0
+  fi
   [[ -d $LOG_DIR/.running ]] && /usr/bin/pgrep -f "^${RESTIC_BIN:-/opt/homebrew/bin/restic} (backup|forget|prune|check)" >/dev/null
 }
 
@@ -257,6 +261,11 @@ do_install() {
   local tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/backup-monitor-install.XXXXXX") label
   for label in $LABELS; do
     render_plist "$label" "$tmpdir/$label.plist" || die "cannot read $SRC/launchd/$label.plist"
+    # Mark a changed live plist before replacing it. If loading fails or is skipped,
+    # a matching file on disk is not enough to call the new schedule active.
+    if [[ -z $destdir && -e "$AGENTS/$label.plist" ]] && ! cmp -s "$tmpdir/$label.plist" "$AGENTS/$label.plist"; then
+      run mkdir -p "$STATE_DIR" && run touch "$STATE_DIR/reload-pending-$label" || die "cannot record a pending job change"
+    fi
     put "$tmpdir/$label.plist" "$AGENTS/$label.plist" 644
   done
   rm -rf -- "$tmpdir"
@@ -345,7 +354,13 @@ do_status() {
     render_plist "$label" "$tmpdir/$label.plist"
     check_file plist "$tmpdir/$label.plist" "$AGENTS/$label.plist"
     if [[ -z $destdir ]]; then
-      loaded "$label" && row job $label loaded || { row job $label not-loaded; stale=1; }
+      if ! loaded "$label"; then
+        row job $label not-loaded; stale=1
+      elif [[ -e "$STATE_DIR/reload-pending-$label" ]]; then
+        row job $label pending "Update the jobs after the current run finishes."; stale=1
+      else
+        row job $label loaded
+      fi
     fi
   done
   rm -rf -- "$tmpdir"
@@ -413,6 +428,7 @@ do_uninstall() {
   fi
   for label in $LABELS; do
     f=$AGENTS/$label.plist
+    run rm -f "$(at "$STATE_DIR/reload-pending-$label")"
     [[ -e $(at "$f") ]] && { keep_copy "$f"; run rm -f "$(at "$f")"; did removed remove "$(tilde "$f")"; }
   done
   for f in $SRC/bin/*(.); do

@@ -14,6 +14,7 @@ final class BackupModel {
     private(set) var lastFinish: Date?
     private(set) var lastCheckMonth: String?
     private(set) var lastPruneDay: String?
+    private(set) var schedulePending = false
     private(set) var backupJob = JobState()
     private(set) var watchdogJob = JobState()
     private(set) var progress: LiveProgress?
@@ -29,7 +30,7 @@ final class BackupModel {
         if lastBackupRun?.outcome == .fail { return .activity }
         if startError != nil { return .schedule }
         if issues.contains(where: { [.check, .restoreTest].contains($0.kind) }) { return .security }
-        if !backupJob.loaded || !watchdogJob.loaded { return .schedule }
+        if schedulePending || !backupJob.loaded || !watchdogJob.loaded { return .schedule }
         return repoError == nil && localSnapshot != nil ? .activity : .snapshots
     }
     /// The window shows setup instead of the sections: on a Mac with no settings yet, or when
@@ -89,7 +90,8 @@ final class BackupModel {
             startError = nil; recoveryMessage = nil
         }
         let token = generation
-        lastSuccess = Self.readEpoch(Paths.lastSuccess)
+        let successMarker = Self.readEpoch(Paths.lastSuccess)
+        schedulePending = FileManager.default.fileExists(atPath: Paths.pendingSchedule.path)
         lastStart = Self.readEpoch(Paths.lastStart)
         lastFinish = Self.readEpoch(Paths.lastFinish)
         lastCheckMonth = Self.readText(Paths.lastCheck)
@@ -116,6 +118,7 @@ final class BackupModel {
         // Reassign only on change: every view showing runs redraws when it is set.
         let latest = Array(RunRecord.markInterrupted(parsedLines, backupRunning: isBackingUp).reversed())
         if latest != runs { runs = latest; issues = Self.unresolved(latest) }
+        lastSuccess = Self.successDate(marker: successMarker, runs: latest)
         progress = isBackingUp ? LiveProgress.read(from: Paths.currentRun, startedAt: lastStart) : nil
         runStartedAt = isBackingUp ? await Self.resticStartTime() : nil
         diskFree = (try? Paths.home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -165,6 +168,20 @@ final class BackupModel {
     /// The latest finished backup (succeeded, partial, failed or interrupted).
     var lastBackupRun: RunRecord? { runs.first { $0.kind == .backup && [.ok, .warn, .fail].contains($0.outcome) } }
 
+    var lastSavedBackup: RunRecord? { runs.first { $0.kind == .backup && $0.snapshot != nil } }
+    var lastSavedIncomplete: Bool { lastSavedBackup?.outcome == .warn && lastSavedBackup?.onlyVanishedFiles != true }
+
+    /// Older helpers advanced last-success even on unreadable files. Only replace a
+    /// marker that falls in the same minute as a recorded incomplete snapshot.
+    nonisolated static func successDate(marker: Date?, runs: [RunRecord]) -> Date? {
+        guard let marker else { return nil }
+        let match = runs.firstIndex {
+            $0.kind == .backup && $0.snapshot != nil && (0..<60).contains(marker.timeIntervalSince($0.date))
+        }
+        guard let match, runs[match].outcome == .warn, !runs[match].onlyVanishedFiles else { return marker }
+        return runs[(match + 1)...].first { $0.kind == .backup && $0.outcome == .ok && $0.snapshot != nil }?.date
+    }
+
     var lastCleanup: RunRecord? { runs.first { $0.kind == .cleanup } }
     var lastCheck: RunRecord? { runs.first { $0.kind == .check } }
 
@@ -174,21 +191,33 @@ final class BackupModel {
     // Newest first. A later success clears only its own task.
     nonisolated static func unresolved(_ runs: [RunRecord]) -> [RunRecord] {
         var seen = Set<RunRecord.Kind>()
-        return runs.filter {
-            [.backup, .configs, .cleanup, .check, .restoreTest].contains($0.kind)
-                && [.fail, .warn, .ok].contains($0.shownOutcome)
-                && seen.insert($0.kind).inserted && $0.shownOutcome != .ok
+        var unresolved: [RunRecord] = []
+        for run in runs where [.backup, .configs, .cleanup, .check, .restoreTest].contains(run.kind) {
+            guard [.fail, .warn, .ok].contains(run.shownOutcome), seen.insert(run.kind).inserted else { continue }
+            if run.shownOutcome != .ok { unresolved.append(run) }
         }
+        // A short sample cannot clear a previous mismatch. Only a complete pass can.
+        if let index = unresolved.firstIndex(where: { $0.kind == .restoreTest && $0.outcome == .warn }),
+           let prior = runs.first(where: { $0.kind == .restoreTest && [.ok, .fail].contains($0.outcome) }),
+           prior.outcome == .fail { unresolved[index] = prior }
+        return unresolved
     }
 
     var attention: String? {
         if lastBackupRun?.outcome == .fail { return "Last backup failed. " + (lastBackupRun?.summary ?? "") }
         if let startError { return startError }
-        if let issue = issues.first(where: { $0.kind == .check || $0.kind == .restoreTest }) {
+        if let issue = issues.first(where: { ($0.kind == .check || $0.kind == .restoreTest) && $0.outcome == .fail }) {
             return "\(issue.kind.rawValue) failed. Review the result in Security."
+        }
+        if issues.contains(where: { $0.kind == .restoreTest && $0.outcome == .warn }) {
+            return "Restore test incomplete. Review the sample in Security."
         }
         if refreshedAt != nil && !backupJob.loaded { return "Backup schedule unavailable. Check Schedule." }
         if refreshedAt != nil && !watchdogJob.loaded { return "Watchdog unavailable. Check Schedule." }
+        if schedulePending { return Setup.pendingMessage }
+        if lastBackupRun?.outcome == .warn && lastSavedIncomplete {
+            return "Backup incomplete. Some files could not be read. Review Activity for details."
+        }
         if repoError != nil { return "Repository refresh failed. Check Snapshots." }
         if lastSuccess != nil && repositoryLoadedAt != nil && localSnapshot == nil {
             return "No snapshot found for this Mac. Check Snapshots."
@@ -200,7 +229,7 @@ final class BackupModel {
     var health: Health {
         let base = Self.health(isBackingUp: isBackingUp, lastBackupRun: lastBackupRun, lastSuccess: lastSuccess, hasRuns: !runs.isEmpty,
                     interval: Paths.jobInterval, watchdog: TimeInterval(Paths.config.watchdogHours) * 3600)
-        if issues.contains(where: { $0.kind == .check || $0.kind == .restoreTest }) { return .failing }
+        if issues.contains(where: { ($0.kind == .check || $0.kind == .restoreTest) && $0.outcome == .fail }) { return .failing }
         return attention != nil && base != .failing && base != .late ? .warning : base
     }
 
@@ -236,14 +265,14 @@ final class BackupModel {
     /// pushes the schedule back. Without a recorded exit, the last event the job logged stands in.
     /// If that hour has passed (the Mac was asleep), launchd runs the job as soon as it can.
     var nextRun: Date? {
-        guard backupJob.loaded, !isBackingUp else { return nil }
+        guard !schedulePending, backupJob.loaded, !isBackingUp else { return nil }
         let jobKinds: Set<RunRecord.Kind> = [.backup, .configs, .cleanup, .check, .size, .restoreTest]
         guard let finished = lastFinish ?? runs.first(where: { jobKinds.contains($0.kind) })?.date else { return nil }
         return max(finished.addingTimeInterval(Paths.jobInterval), .now)
     }
 
     func backUpNow() async {
-        guard !isBackingUp, !startingBackup, !recoveryRunning else { return }
+        guard !setupActive, !isBackingUp, !startingBackup, !recoveryRunning else { return }
         startingBackup = true
         defer { startingBackup = false }
         startError = nil

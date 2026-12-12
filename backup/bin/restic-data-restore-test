@@ -2,19 +2,19 @@
 # Restore test: restores a few random files from the latest snapshot and compares them byte for
 # byte with the originals on this Mac. The monthly `restic check` proves the data in B2 is intact;
 # this proves a restore works end to end (download, decrypt, write the file).
-# Run monthly by restic-data-backup; safe to run by hand. Exit 0 matched, 1 mismatch, 2 could not run.
+# Run monthly by restic-data-backup; safe to run by hand. Exit 0 matched, 1 mismatch, 2 could not run, 4 incomplete sample.
 #
-# Only files under RESTORE_TEST_DIR are tested. Pick a folder the backup includes that macOS
-# privacy controls do not protect (not Desktop, Documents or Downloads): only restic, not this
-# script, has Full Disk Access to read those.
+# Prefer RESTORE_TEST_DIR. When a selected-folder backup omits the default ~/.config,
+# sample the backed-up roots instead, skipping Desktop, Documents and Downloads.
 # A candidate must be 1 KB to 50 MB and unchanged since the snapshot (modified before it, same size).
 #
 # status.log lines, read by Restic Pilot:
 #   OK   restore test  <n> files matched  <bytes> bytes  <s>s
 #   FAIL restore test  "<reason>"
-setopt extendedglob
+setopt extendedglob pipe_fail
 # Note: never name a variable `path` in zsh; it is tied to $PATH.
 source "${0:A:h}/restic-data-config" || exit 2
+export BM_EXPECTED_SCOPE="${BM_SCOPE%% *}"
 
 mkdir -p "$LOGDIR" || exit 2
 STATUS="$LOGDIR/status.log"
@@ -30,7 +30,15 @@ fail() {   # fail <exit> <reason>
   exit $1
 }
 
+incomplete() {
+  line "WARN restore test  $bytes bytes  \"$1\""
+  notify "Restore test incomplete" "$1"
+  exit 4
+}
+
+bytes=0
 t0=$(date +%s)
+[[ $WANT == <1-1000> ]] || fail 2 "choose between 1 and 1000 files for the restore test"
 snapjson=$("$RESTIC" snapshots latest --host "$RESTIC_HOST" --json --no-lock 2>>"$FULL") || fail 2 "could not list snapshots"
 snap=$(print -r -- "$snapjson" | /usr/bin/jq -r '.[0].id // empty')
 stime=$(print -r -- "$snapjson" | /usr/bin/jq -r '.[0].time // empty')
@@ -38,22 +46,47 @@ stime=$(print -r -- "$snapjson" | /usr/bin/jq -r '.[0].time // empty')
 # Snapshot start in epoch seconds (local time, as restic writes it).
 sepoch=$(date -j -f '%Y-%m-%dT%H:%M:%S' "${stime%%.*}" +%s 2>/dev/null) || fail 2 "could not read the snapshot time"
 
-# Up to 40 random candidates from the snapshot listing (reservoir sample, one pass).
-candidates=("${(@f)$("$RESTIC" ls "$snap" "$RESTORE_TEST_DIR" --recursive --json --no-lock 2>>"$FULL" \
-  | /usr/bin/jq -r 'select(.type == "file" and .size >= 1024 and .size <= 50000000) | "\(.size)\t\(.path)"' \
-  | /usr/bin/awk -v seed="$RANDOM$$" 'BEGIN { srand(seed) } { n++; if (n <= 40) s[n] = $0; else { r = int(rand() * n) + 1; if (r <= 40) s[r] = $0 } } END { for (i in s) print s[i] }')}")
-(( ${#candidates} > 0 )) && [[ -n "${candidates[1]}" ]] || fail 2 "found no files to test in the snapshot"
+# Use the actual snapshot roots, never expand the backup itself. A user-specified
+# test folder remains authoritative even when it contains no eligible files.
+roots=("$RESTORE_TEST_DIR")
+if [[ "$RESTORE_TEST_DIR" == "$HOME/.config" ]] && print -r -- "$snapjson" | /usr/bin/jq -e --arg dir "$RESTORE_TEST_DIR" '
+  .[0].paths as $paths | ($paths | length) > 0 and
+  all($paths[]; rtrimstr("/") as $root | $dir != $root and ($dir | startswith($root + "/") | not))
+' >/dev/null; then
+  roots=()
+fi
+
+# Bound memory with a one-pass reservoir. Leave room for files changed since backup.
+limit=$(( WANT * 2 > 40 ? WANT * 2 : 40 ))
+sample=$("$RESTIC" ls "$snap" "${roots[@]}" --recursive --json --no-lock 2>>"$FULL" \
+  | /usr/bin/jq -r --arg home "$HOME/" --argjson rootCount "${#roots}" '
+      select(.type == "file" and .size >= 1024 and .size <= 50000000)
+      | select(.path | contains("\n") | not)
+      | select($rootCount > 0 or (.path | startswith($home) and
+          (ltrimstr($home) | test("^(Desktop|Documents|Downloads)/") | not)))
+      | "\(.size)\t\(.path)"' \
+  | /usr/bin/awk -v limit="$limit" -v seed="$RANDOM$$" '
+      BEGIN { srand(seed) }
+      { n++; r = n <= limit ? n : int(rand() * n) + 1; if (r <= limit) s[r] = $0 }
+      END {
+        # Draw without replacement even when all candidates fit in the reservoir.
+        for (i = (n < limit ? n : limit); i > 0; i--) {
+          r = int(rand() * i) + 1; print s[r]; s[r] = s[i]
+        }
+      }') || fail 2 "could not list files to test in the snapshot"
+[[ -n "$sample" ]] || incomplete "No eligible files. Choose a backed-up RESTORE_TEST_DIR outside Desktop, Documents and Downloads."
+candidates=("${(@f)sample}")
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/restic-restore-test.XXXXXX") || fail 2 "could not create a temporary folder"
 cleanup() { [[ -n "$restored" ]] && rm -f -- "$restored"; rmdir "${tmp:?}" 2>/dev/null; }
 trap cleanup EXIT
 
-matched=0; bytes=0
+matched=0
 for entry in "${candidates[@]}"; do
   (( matched >= WANT )) && break
   size=${entry%%$'\t'*}; file=${entry#*$'\t'}
   # Skip files that changed or vanished since the snapshot: they no longer equal the backup.
-  [[ -f "$file" ]] || continue
+  [[ -f "$file" && -r "$file" ]] || continue
   [[ "$(stat -f %z "$file")" == "$size" && "$(stat -f %m "$file")" -lt "$sepoch" ]] || continue
   name=${file:t}; dir=${file:h}
   pattern="/${name//(#m)[][*?\\]/\\$MATCH}"
@@ -67,6 +100,6 @@ for entry in "${candidates[@]}"; do
   (( matched++ )); (( bytes += size ))
 done
 
-(( matched > 0 )) || fail 2 "no unchanged files to compare (all candidates changed since the snapshot)"
+(( matched == WANT )) || incomplete "Matched $matched of $WANT files. Too few unchanged, readable files were available."
 line "OK   restore test  $matched files matched  $bytes bytes  $(( $(date +%s) - t0 ))s"
 exit 0

@@ -107,6 +107,19 @@ import Testing
         let problems = answers.problems(for: .folders, home: home)
         #expect(problems.count == 3)
         #expect(problems.contains("~/Missing does not exist."))
+        for name in ["#Invoices", " Project", "Project ", "Trailing\t", "Two\nLines"] {
+            try FileManager.default.createDirectory(at: home.appending(path: name), withIntermediateDirectories: true)
+            answers.folders = ["Documents", name]
+            let errors = answers.problems(for: .folders, home: home)
+            #expect(errors.count == 1)
+            #expect(!errors.contains { $0.contains("does not exist") })
+        }
+        let loaded = SetupAnswers.from(config: BackupConfig(home: home.path), paths: " Project\nProject \n", excludes: nil)
+        #expect(loaded.folders == [" Project", "Project "])
+        #expect(loaded.problems(for: .folders, home: home).count == 2)
+        let empty = SetupAnswers.from(config: BackupConfig(home: home.path), paths: "# comment\n", excludes: nil)
+        #expect(!empty.wholeHome)
+        #expect(!empty.problems(for: .folders, home: home).isEmpty)
     }
 
     @Test func checksTheSchedule() {
@@ -157,8 +170,25 @@ import Testing
         #expect(SetupAnswers.days("7d") == 7)
         #expect(SetupAnswers.days("12w") == 84)
         #expect(SetupAnswers.days("1y") == 365)
-        #expect(SetupAnswers.days("48h") == nil)
+        #expect(SetupAnswers.days("48h") == 2)
+        #expect(SetupAnswers.days("1d1h") == 2)
+        #expect(SetupAnswers.days("12h") == 1)
         #expect(SetupAnswers.days("") == nil)
+        #expect(SetupAnswers.days("\(Int.max)y") == nil)
+    }
+
+    @Test func rerunningSetupPreservesCustomRetentionUntilEdited() {
+        let config = BackupConfig(values: ["KEEP_HOURLY": "24h", "KEEP_DAILY": "1y6m"], home: home.path)
+        var answers = SetupAnswers.from(config: config, paths: ".\n", excludes: "")
+        func retention(_ answers: SetupAnswers) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: answers.configValues(home: home.path, resticBinary: config.resticBinary, passwordFile: nil))
+        }
+        answers.intervalMinutes = 30
+        #expect(retention(answers)["KEEP_HOURLY"] == "24h")
+        #expect(retention(answers)["KEEP_DAILY"] == "1y6m")
+        answers.keepAllDays += 1
+        #expect(retention(answers)["KEEP_HOURLY"] == "2d")
+        #expect(retention(answers)["KEEP_DAILY"] == "1y6m")
     }
 
     @Test func suggestsStrongPasswords() {
