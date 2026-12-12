@@ -126,16 +126,28 @@ enum Restic {
 
     /// Changes between two snapshots, capped so a huge first backup cannot flood the UI.
     static func diff(from old: Snapshot, to new: Snapshot, limit: Int = 2000) async throws -> (changes: [DiffChange], total: Int) {
-        let data = try await run(["diff", old.id, new.id], source: new.source)
-        var changes: [DiffChange] = []
-        var total = 0
-        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("\"message_type\":\"change\"") {
-            total += 1
-            if changes.count < limit, let change = try? decoder.decode(DiffChange.self, from: Data(line.utf8)) {
-                changes.append(change)
+        let buffer = DiffBuffer()
+        let args = (new.source?.options ?? []) + ["diff", old.id, new.id, "--json", "--no-lock"]
+        let result = await Shell.stream(new.source?.binary ?? Paths.resticWrapper.path, args) { line in
+            await buffer.append(line, limit: limit)
+        }
+        try Task.checkCancellation()
+        guard result.status == 0 else {
+            throw Failure.command(lastLine(result.errorOutput) ?? "restic exited \(result.status)")
+        }
+        return await buffer.result
+    }
+
+    private actor DiffBuffer {
+        var result = (changes: [DiffChange](), total: 0)
+
+        func append(_ line: String, limit: Int) {
+            guard line.contains("\"message_type\":\"change\"") else { return }
+            result.total += 1
+            if result.changes.count < limit, let change = try? decoder.decode(DiffChange.self, from: Data(line.utf8)) {
+                result.changes.append(change)
             }
         }
-        return (changes, total)
     }
 
     static func version() async -> String {

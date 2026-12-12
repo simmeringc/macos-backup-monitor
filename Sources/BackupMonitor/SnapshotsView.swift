@@ -43,7 +43,10 @@ struct SnapshotsView: View {
         .overlay { RepositoryStatusOverlay(isEmpty: model.snapshots.isEmpty) }
         .inspector(isPresented: .constant(selected != nil)) {
             if let selected {
-                SnapshotDetail(snapshot: selected, previous: previous(of: selected))
+                let previous = previous(of: selected)
+                SnapshotDetail(snapshot: selected, previous: previous)
+                    // Keep results scoped to this exact pair, including the archive they came from.
+                    .id([selected, previous])
                     .inspectorColumnWidth(min: 300, ideal: 340)
             }
         }
@@ -64,7 +67,7 @@ private struct SnapshotDetail: View {
     let previous: Snapshot?
     @State private var changes: [DiffChange] = []
     @State private var total = 0
-    @State private var loading = false
+    @State private var loading = true
     @State private var error: String?
 
     var body: some View {
@@ -107,7 +110,7 @@ private struct SnapshotDetail: View {
                 }
             }
         }
-        .task(id: snapshot.id) { await load() }
+        .task { await load() }
     }
 
     private func tint(_ change: DiffChange) -> Color {
@@ -121,8 +124,14 @@ private struct SnapshotDetail: View {
     private func load() async {
         guard let previous else { return }
         loading = true; error = nil
-        do { (changes, total) = try await Restic.diff(from: previous, to: snapshot) }
-        catch { self.error = error.localizedDescription }
+        do {
+            let result = try await Restic.diff(from: previous, to: snapshot)
+            guard !Task.isCancelled else { return }
+            (changes, total) = result
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
         loading = false
     }
 }

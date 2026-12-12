@@ -350,7 +350,7 @@ private struct RestoreInspector: View {
             } else if let node = single {
                 itemSection(node)
                 if node.type == "file" {
-                    FileActions(snapshot: snapshot, node: node).id(key)
+                    FileActions(snapshot: snapshot, node: node).id(snapshot.id + key)
                     versionsSection(node)
                 }
             } else {
@@ -660,7 +660,7 @@ struct RestoreSheet: View {
                     Label("Not enough free space: this needs \(Format.bytes(job.bytes)) and the destination has \(Format.bytes(freeSpace)) free.",
                           systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 } else if job.snapshot.source == nil && Paths.config.isBackblaze && job.bytes > remainingDownload {
-                    Label("This is more than the \(Format.bytes(remainingDownload)) left under today's B2 download cap (resets \(B2Caps.nextReset.formatted(date: .omitted, time: .shortened))). The restore will stop partway when the cap is reached. Raise the cap in the B2 console first.",
+                    Label("The selected files exceed the estimated \(Format.bytes(remainingDownload)) left under today’s B2 download cap. Actual downloads can differ from file size. Check the B2 console before restoring.",
                           systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
                 Text("Files go into a new folder, so nothing on this Mac is overwritten. Original dates and permissions are kept.")
@@ -682,7 +682,7 @@ struct RestoreSheet: View {
             }
         case .finished:
             Label(job.errors.isEmpty ? "Restored \(Format.bytes(job.progress?.bytesRestored ?? job.bytes))."
-                  : "Restored, but \(job.errors.count) file\(job.errors.count == 1 ? "" : "s") couldn't be restored.",
+                  : "Restore finished with \(job.errors.count) issue\(job.errors.count == 1 ? "" : "s").",
                   systemImage: job.errors.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(job.errors.isEmpty ? .green : .orange)
             errorList
@@ -694,7 +694,7 @@ struct RestoreSheet: View {
         case .failed(let reason):
             Label(reason, systemImage: "xmark.octagon.fill").foregroundStyle(.red).textSelection(.enabled)
             errorList
-            if FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)) {
+            if job.reservedDestination && FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)) {
                 Text("Files already in the restore folder may be incomplete.").font(.caption).foregroundStyle(.secondary)
             }
         default:
@@ -732,14 +732,14 @@ struct RestoreSheet: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([job.destination])
                 }
-                .disabled(!FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)))
+                .disabled(!job.reservedDestination || !FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)))
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             case .failed:
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([job.destination])
                 }
-                .disabled(!FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)))
+                .disabled(!job.reservedDestination || !FileManager.default.fileExists(atPath: job.destination.path(percentEncoded: false)))
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)
             }

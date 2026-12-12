@@ -20,9 +20,63 @@ struct RestoreProgress: Decodable, Sendable {
     var filesRestored: Int?
     var totalBytes: Int64?
     var bytesRestored: Int64?
+    var filesSkipped: Int?
+    var messageType: String?
+}
+
+/// Consume each event in order. Progress goes to stdout, while per-file errors and the final
+/// diagnostic normally go to stderr. Some wrappers forward both on the same stream.
+@MainActor
+final class RestoreOutput {
+    private(set) var progress: RestoreProgress?
+    private(set) var errors: [String] = []
+    private(set) var exitMessage: String?
+
+    func consume(_ line: String) {
+        let data = Data(line.utf8)
+        guard let event = try? Restic.decoder.decode(RestoreProgress.self, from: data) else { return }
+        switch event.messageType {
+        case "status", "summary":
+            guard progress?.messageType != "summary" else { return }
+            progress = event
+            if event.messageType == "summary", let skipped = event.filesSkipped, skipped > 0 {
+                errors.append("\(skipped) existing file\(skipped == 1 ? " was" : "s were") skipped to prevent overwriting.")
+            }
+        case "error", "exit_error":
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let message = (object?["error"] as? [String: Any])?["message"] as? String ?? object?["message"] as? String ?? line
+            if event.messageType == "exit_error" { exitMessage = message }
+            else { errors.append((object?["item"] as? String).map { "\($0): \(message)" } ?? message) }
+        default: break
+        }
+    }
 }
 
 extension Restic {
+    /// Only restore into an exclusively created directory. Never replace a file that arrives
+    /// later, including while restic is waiting for the repository lock.
+    static func restoreArguments(snapshot: Snapshot, directory: String, items: [SnapshotNode], destination: URL) -> [String] {
+        ["restore", "\(snapshot.id):\(directory)", "--target", destination.path(percentEncoded: false),
+         "--overwrite", "never", "--json", "--retry-lock", "2m"]
+            + items.flatMap { ["--include", "/" + escapeGlob($0.name)] }
+    }
+
+    @MainActor
+    static func restore(snapshot: Snapshot, directory: String, items: [SnapshotNode], destination: URL,
+                        onProgress: @escaping @MainActor (RestoreProgress) -> Void) async -> (Shell.Result, RestoreOutput) {
+        let args = restoreArguments(snapshot: snapshot, directory: directory, items: items, destination: destination)
+        let output = RestoreOutput()
+        let result = await Shell.stream(snapshot.source?.binary ?? Paths.resticWrapper.path,
+                                        (snapshot.source?.options ?? []) + args) { @MainActor line in
+            output.consume(line)
+            if let progress = output.progress { onProgress(progress) }
+        }
+        let sawSummary = output.progress?.messageType == "summary"
+        for line in result.errorOutput.split(separator: "\n") { output.consume(String(line)) }
+        if !sawSummary, let final = output.progress, final.messageType == "summary" { onProgress(final) }
+        return (result, output)
+    }
+
     /// The immediate children of `directory` in a snapshot. `exists` is false when the snapshot
     /// does not contain the folder, which restic reports as an empty listing.
     static func list(_ snapshot: Snapshot, directory: String) async throws -> (exists: Bool, children: [SnapshotNode]) {
@@ -133,6 +187,7 @@ final class RestoreJob: Identifiable {
     var files = 0
     var bytes: Int64 = 0
     var destination: URL
+    private(set) var reservedDestination = false
     var progress: RestoreProgress?
     var errors: [String] = []
     var finishedAt: Date?
@@ -174,6 +229,12 @@ final class RestoreJob: Identifiable {
 
     func chooseParent(_ parent: URL) {
         destination = Self.defaultDestination(for: snapshot, in: parent)
+    }
+
+    /// No intermediate directories. The final mkdir must fail if another operation got here first.
+    nonisolated static func reserve(_ destination: URL) throws {
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     /// Free space on the volume the restore writes to, which may not be the startup disk.
@@ -220,44 +281,29 @@ final class RestoreJob: Identifiable {
 
     func start() {
         guard origin == Paths.config.scope else { phase = .failed("Destination changed. Reopen Restore."); return }
-        guard phase == .ready, !items.isEmpty, items.allSatisfy({ !$0.name.isEmpty && !$0.name.contains("/") }) else { return }
+        guard phase == .ready, !items.isEmpty,
+              items.allSatisfy({ !["", ".", ".."].contains($0.name) && !$0.name.contains("/") }) else { return }
+        if let freeSpace, bytes > freeSpace { phase = .failed("There is no longer enough free space. Choose another folder."); return }
+        do {
+            try Self.reserve(destination)
+            reservedDestination = true
+        } catch CocoaError.fileWriteFileExists {
+            phase = .failed("This folder already exists. Nothing was changed. Reopen Restore to choose a new folder.")
+            return
+        } catch {
+            phase = .failed("Couldn't create the restore folder. \(error.localizedDescription)")
+            return
+        }
         phase = .restoring
         startedAt = .now
         progress = RestoreProgress(percentDone: 0, totalFiles: files, filesRestored: 0, totalBytes: bytes, bytesRestored: 0)
-        // --retry-lock waits out the daily cleanup (under a minute) instead of failing at once.
-        let arguments = ["restore", "\(snapshot.id):\(directory)", "--target", destination.path(percentEncoded: false),
-                         "--json", "--retry-lock", "2m"]
-            + items.flatMap { ["--include", "/" + Restic.escapeGlob($0.name)] }
-        /// Written by the reader thread, read on the main actor after the process exits.
-        final class Collected: @unchecked Sendable {
-            var progress: RestoreProgress?
-            var errors: [String] = []
-            var exitMessage: String?
-        }
-        let collected = Collected()
         Self.current = self
         task = Task {
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let result = await Shell.stream(snapshot.source?.binary ?? Paths.resticWrapper.path(percentEncoded: false), (snapshot.source?.options ?? []) + arguments) { line in
-                guard let data = line.data(using: .utf8) else { return }
-                // Live updates are dropped once the run has finished, so the final values stand.
-                if line.contains("\"message_type\":\"status\"") || line.contains("\"message_type\":\"summary\"") {
-                    if let update = try? decoder.decode(RestoreProgress.self, from: data) {
-                        collected.progress = update
-                        Task { @MainActor in if self.phase == .restoring { self.progress = update } }
-                    }
-                } else if line.contains("\"message_type\":\"exit_error\"") {
-                    collected.exitMessage = Self.errorMessage(data) ?? line
-                } else if line.contains("\"message_type\":\"error\"") {
-                    let message = Self.errorMessage(data) ?? line
-                    collected.errors.append(message)
-                    Task { @MainActor in if self.phase == .restoring { self.errors = collected.errors } }
-                }
+            let (result, output) = await Restic.restore(snapshot: snapshot, directory: directory, items: items, destination: destination) {
+                self.progress = $0
             }
-            if let last = collected.progress { progress = last }
-            errors = collected.errors
-            finish(status: result.status, exitMessage: collected.exitMessage, stderr: result.errorOutput)
+            errors = output.errors
+            finish(status: result.status, exitMessage: output.exitMessage, stderr: result.errorOutput)
         }
     }
 
@@ -277,7 +323,7 @@ final class RestoreJob: Identifiable {
     }
 
     private var logSummary: String {
-        "restore \(items.count) item\(items.count == 1 ? "" : "s") from \(snapshot.shortID) to \((destination.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)"
+        "restore \(snapshot.source == nil ? "" : "local ")\(items.count) item\(items.count == 1 ? "" : "s") from \(snapshot.shortID) to \((destination.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)"
     }
 
     private var elapsed: Int { Int(Date.now.timeIntervalSince(startedAt)) }
@@ -296,20 +342,13 @@ final class RestoreJob: Identifiable {
             RestoreLog.write("OK  ", "\(logSummary)  \(restored) bytes  \(elapsed)s")
         } else if status == 0 || (status == 1 && partial) {
             phase = .finished
-            RestoreLog.write("WARN", "\(logSummary)  \(restored) bytes  \(elapsed)s  \"\(errors.count) file\(errors.count == 1 ? "" : "s") couldn't be restored\"")
+            RestoreLog.write("WARN", "\(logSummary)  \(restored) bytes  \(elapsed)s  \"\(errors.count) restore issue\(errors.count == 1 ? "" : "s")\"")
         } else {
             let reason = status == 11 ? "The repository is locked by the integrity check, which can take 15 minutes. Try again when it finishes."
                 : exitMessage ?? errors.last ?? Restic.lastLine(stderr) ?? "restic exited \(status)"
             phase = .failed(reason)
-            RestoreLog.write("FAIL", "\(logSummary)  \(elapsed)s  \"\(reason.replacingOccurrences(of: "\"", with: "'"))\"")
+            RestoreLog.write("FAIL", "\(logSummary)  \(restored) bytes  \(elapsed)s  \"\(reason.replacingOccurrences(of: "\"", with: "'"))\"")
         }
-    }
-
-    nonisolated private static func errorMessage(_ data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let message = (object["error"] as? [String: Any])?["message"] as? String ?? object["message"] as? String
-        if let item = object["item"] as? String, let message { return "\(item): \(message)" }
-        return message
     }
 }
 

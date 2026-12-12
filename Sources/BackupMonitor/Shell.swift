@@ -48,14 +48,14 @@ extension Shell {
     /// Runs a long command and hands each stdout line to `onLine` as it arrives. Cancelling the
     /// calling task terminates the process.
     static func stream(_ executable: String, _ arguments: [String],
-                       onLine: @escaping @Sendable (String) -> Void) async -> Result {
+                       onLine: @escaping @Sendable (String) async -> Void) async -> Result {
         let handle = ProcessHandle(executable: executable, arguments: arguments)
         return await withTaskCancellationHandler {
             await Task.detached {
                 guard handle.start() else { return Result(status: -1, output: "", errorOutput: handle.launchError ?? "cancelled") }
                 async let errorData = Task.detached { handle.stderr.fileHandleForReading.readDataToEndOfFile() }.value
                 do {
-                    for try await line in handle.stdout.fileHandleForReading.bytes.lines { onLine(line) }
+                    for try await line in handle.stdout.fileHandleForReading.bytes.lines { await onLine(line) }
                 } catch {}
                 let errors = await errorData
                 handle.exited.wait()

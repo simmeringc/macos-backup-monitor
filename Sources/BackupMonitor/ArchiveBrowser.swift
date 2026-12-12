@@ -126,6 +126,18 @@ extension Restic {
     }
 }
 
+/// Quick Look and Compare need a full temporary copy before they can open the file.
+enum TemporaryCopy {
+    static func spaceProblem(bytes: Int64?, available: Int64?) -> String? {
+        guard let bytes, bytes >= 0 else { return "Couldn’t verify the file size. Try Restore to another folder." }
+        guard let available else { return "Couldn’t check temporary disk space. Try Restore to another folder." }
+        guard bytes <= available else {
+            return "A temporary copy needs \(Format.bytes(bytes)). Only \(Format.bytes(available)) is available. Try Restore to another disk."
+        }
+        return nil
+    }
+}
+
 struct FileActions: View {
     let snapshot: Snapshot
     let node: SnapshotNode
@@ -135,18 +147,35 @@ struct FileActions: View {
     @State private var busy = false
     @State private var work: Task<Void, Never>?
     @State private var temporary: URL?
+    @State private var fraction: Double?
+    @State private var stopping = false
 
     var body: some View {
         Section {
             Button("Quick Look") { fetch(compare: false) }.keyboardShortcut(.space, modifiers: [])
-                .disabled((node.size ?? 0) > 50_000_000)
+                .disabled(busy || (node.size ?? 0) > 50_000_000)
             Button("Compare with Local File…") { confirm = true }
-                .confirmationDialog("Download \(Format.bytes(node.size)) to compare with \(node.path)?", isPresented: $confirm, titleVisibility: .visible) {
+                .disabled(busy)
+                .confirmationDialog("Make a \(Format.bytes(node.size)) temporary copy to compare with \(node.path)?", isPresented: $confirm, titleVisibility: .visible) {
                     Button("Compare") { fetch(compare: true) }
+                } message: {
+                    Text(snapshot.source == nil && Paths.config.isBackblaze
+                         ? "B2 downloads may incur charges. The temporary copy is removed afterward."
+                         : "The temporary copy is removed afterward.")
                 }
-            Text("Quick Look downloads a temporary copy up to 50 MB.").font(.caption).foregroundStyle(.secondary)
+            Text("Quick Look makes a temporary copy up to 50 MB.").font(.caption).foregroundStyle(.secondary)
+            if busy {
+                HStack {
+                    if let fraction { ProgressView(value: fraction) }
+                    else { ProgressView().controlSize(.small); Spacer() }
+                    Button(stopping ? "Stopping…" : "Stop") {
+                        stopping = true
+                        work?.cancel()
+                    }.disabled(stopping)
+                }
+            }
             if !message.isEmpty { Text(message).textSelection(.enabled) }
-        }.disabled(busy).quickLookPreview($preview)
+        }.quickLookPreview($preview)
         .onChange(of: preview) { _, url in if url == nil { clean() } }
         .onDisappear { work?.cancel(); clean() }
     }
@@ -158,26 +187,52 @@ struct FileActions: View {
 
     private func fetch(compare: Bool) {
         guard !busy, !node.name.contains("/"), !["", ".", ".."].contains(node.name) else { return }
+        if compare && !FileManager.default.isReadableFile(atPath: node.path) {
+            message = "The local file is missing or unreadable."
+            return
+        }
+        let parentFolder = FileManager.default.temporaryDirectory
+        let available = try? parentFolder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        if let problem = TemporaryCopy.spaceProblem(bytes: node.size, available: available) {
+            message = problem
+            return
+        }
+        let config = Paths.config
         busy = true
+        stopping = false
+        fraction = nil
         message = "Reading snapshot…"
         work = Task {
-            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-            defer {
-                busy = false
-                if temporary != folder { try? FileManager.default.removeItem(at: folder) }
-            }
+            defer { busy = false }
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                let folder = parentFolder.appending(path: UUID().uuidString)
+                try RestoreJob.reserve(folder)
+                defer { if temporary != folder { try? FileManager.default.removeItem(at: folder) } }
                 let parent = (node.path as NSString).deletingLastPathComponent
-                let args = ["restore", snapshot.id + ":" + parent, "--target", folder.path, "--include", "/" + Restic.escapeGlob(node.name)]
-                let result = await Shell.run(snapshot.source?.binary ?? Paths.resticWrapper.path, (snapshot.source?.options ?? []) + args)
+                let (result, output) = await Restic.restore(snapshot: snapshot, directory: parent, items: [node], destination: folder) { update in
+                    let copied = update.bytesRestored ?? 0
+                    if let size = node.size, size > 0 {
+                        fraction = min(1, Double(copied) / Double(size))
+                        message = "Temporary copy · \(Format.bytes(copied)) of \(Format.bytes(size))"
+                    }
+                }
+                let success = result.status == 0 && output.errors.isEmpty
+                if snapshot.source == nil, config.isBackblaze, config.scope == Paths.config.scope {
+                    let bytes = output.progress?.bytesRestored ?? (success ? node.size ?? 0 : 0)
+                    if bytes > 0 {
+                        RestoreLog.write(success ? "OK  " : "WARN", "\(compare ? "compare" : "preview") from \(snapshot.shortID)  \(bytes) bytes")
+                    }
+                }
                 try Task.checkCancellation()
                 let file = folder.appending(path: node.name)
-                guard result.status == 0, try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                guard success, try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                     message = "Could not read this file."; return
                 }
                 if compare {
-                    let comparison = await Shell.run("/usr/bin/cmp", ["-s", "--", file.path, node.path])
+                    fraction = nil
+                    message = "Comparing local files…"
+                    let comparison = await Shell.stream("/usr/bin/cmp", ["-s", "--", file.path, node.path]) { _ in }
+                    try Task.checkCancellation()
                     switch comparison.status {
                     case 0: message = "Identical, byte for byte."
                     case 1: message = "Contents differ."
@@ -188,6 +243,8 @@ struct FileActions: View {
                     preview = file
                     message = ""
                 }
+            } catch is CancellationError {
+                message = "Stopped."
             } catch { message = error.localizedDescription }
         }
     }

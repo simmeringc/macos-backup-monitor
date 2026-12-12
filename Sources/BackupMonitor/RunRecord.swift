@@ -18,7 +18,8 @@ import Foundation
 struct RunRecord: Identifiable, Hashable {
     enum Outcome: String { case ok = "OK", fail = "FAIL", skip = "SKIP", warn = "WARN", start = "START", alert = "ALERT" }
     enum Kind: String { case backup = "Backup", configs = "Config mirror", cleanup = "Cleanup", check = "Integrity check",
-                        watchdog = "Watchdog", alert = "Alert", size = "Repository size", restore = "Restore", restoreTest = "Restore test", other = "Other" }
+                        watchdog = "Watchdog", alert = "Alert", size = "Repository size", restore = "Restore", restoreTest = "Restore test",
+                        preview = "Quick Look", compare = "Compare", other = "Other" }
 
     let id: String
     let date: Date
@@ -34,6 +35,7 @@ struct RunRecord: Identifiable, Hashable {
     var interrupted = false   // a START with no result: killed by a reboot, sleep or crash
     var roundedToMB = false   // legacy lines recorded whole MB, rounded down
     var repositoryBytes: Int64?  // daily "repository size" lines; bytes restored on restore and restore test lines
+    var isLocalRestore: Bool { kind == .restore && detail.hasPrefix("restore local ") }
 
     // MARK: Parsing
 
@@ -75,6 +77,8 @@ struct RunRecord: Identifiable, Hashable {
         if detail.hasPrefix("repository size") { return .size }
         if detail.hasPrefix("restore test") { return .restoreTest }
         if detail.hasPrefix("restore") { return .restore }
+        if detail.hasPrefix("preview from ") { return .preview }
+        if detail.hasPrefix("compare from ") { return .compare }
         if detail.hasPrefix("forget+prune") { return .cleanup }
         if detail.hasPrefix("check") { return .check }
         if detail.hasPrefix("config mirror") { return .configs }
@@ -88,7 +92,7 @@ struct RunRecord: Identifiable, Hashable {
         "bytes": #"\+(\d+) bytes"#, "mb": #"\+(\d+) MB"#, "duration": #"\s(\d+)s(?:\s|$)"#,
         "mirrored": #"config mirror (\d+) files"#, "removed": #"removed (\d+) snapshots"#,
         "unreadable": #"(\d+) files? unreadable"#, "size": #"repository size (\d+) bytes"#,
-        "items": #"restore (\d+) items?"#, "matched": #"(\d+) files? matched"#, "restored": #"\s(\d+) bytes"#,
+        "items": #"restore (?:local )?(\d+) items?"#, "matched": #"(\d+) files? matched"#, "restored": #"\s(\d+) bytes"#,
     ].mapValues { try! NSRegularExpression(pattern: $0) }
 
     private mutating func fillNumbers() {
@@ -118,6 +122,8 @@ struct RunRecord: Identifiable, Hashable {
             repositoryBytes = capture("restored").flatMap(Int64.init)
         case .restoreTest:
             count = capture("matched").flatMap(Int.init)
+            repositoryBytes = capture("restored").flatMap(Int64.init)
+        case .compare, .preview:
             repositoryBytes = capture("restored").flatMap(Int64.init)
         default: break
         }
@@ -193,11 +199,16 @@ struct RunRecord: Identifiable, Hashable {
         case (.restoreTest, .ok):
             let files = count.map { "\($0) random file\($0 == 1 ? "" : "s")" } ?? "Random files"
             return "Restored \(files) and compared them with the originals: identical" + (repositoryBytes.map { " (\(Format.bytes($0)))" } ?? "")
+        case (.restoreTest, .warn):
+            return quoted ?? "Not enough files to complete the restore test."
         case (.restoreTest, _):
             return "Failed: " + (quoted ?? "unknown error")
+        case (.compare, _), (.preview, _):
+            return (outcome == .ok ? "Read a temporary copy" : "Temporary copy incomplete")
+                + (repositoryBytes.map { " (\(Format.bytes($0)))" } ?? "")
         case (.restore, _):
             let items = count.map { "\($0) item\($0 == 1 ? "" : "s")" } ?? "files"
-            let snapshot = detail.range(of: "from ").map { " from " + detail[$0.upperBound...].prefix(8) } ?? ""
+            let snapshot = detail.range(of: "from ").map { (isLocalRestore ? " from local snapshot " : " from ") + detail[$0.upperBound...].prefix(8) } ?? ""
             let size = repositoryBytes.map { " (\(Format.bytes($0)))" } ?? ""
             switch outcome {
             case .ok: return "Restored \(items)\(size)\(snapshot)" + destinationText

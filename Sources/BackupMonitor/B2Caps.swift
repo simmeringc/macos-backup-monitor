@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 
 /// B2's daily caps and an estimate of today's use. B2 offers no API for caps or usage, so the
-/// caps are entered here, storage use is computed from the repository size, and download use
-/// counts the downloads this Mac logs (restores, restore tests, the monthly check).
+/// caps are entered here. Restored file sizes are a proxy for downloads, not a billing meter.
 enum B2Caps {
     static let storageKey = "b2StorageCapDollars"
     static let downloadKey = "b2DownloadCapDollars"
@@ -38,7 +37,8 @@ enum B2Caps {
         let start = dayStart(now)
         return runs.filter { $0.date >= start }.reduce(0) { total, run in
             switch run.kind {
-            case .restore, .restoreTest: total + (run.repositoryBytes ?? 0)
+            case .restore where run.isLocalRestore: total
+            case .restore, .restoreTest, .preview, .compare: total + (run.repositoryBytes ?? 0)
             case .check: total + (storedBytes ?? 0) / 20
             default: total
             }
@@ -78,7 +78,7 @@ struct CapsCard: View {
                        usedText: "about \(Format.bytes(downloaded)) today",
                        cap: downloadCap,
                        capText: Format.bytes(B2Caps.capBytes(dollars: downloadCap, perByte: B2Caps.downloadPerGB / 1e9)))
-                Text("Estimates: B2 has no API for caps or usage. Storage is computed from the repository size; downloads count the restores, restore tests and checks this Mac logs. Caps reset at \(B2Caps.nextReset.formatted(date: .omitted, time: .shortened)) (midnight GMT). Reaching a cap blocks requests until then; it never bills more.")
+                Text("Estimates use the repository size and this Mac’s logged restores, previews, comparisons and checks. Local archives are excluded. Actual B2 transfers and charges can differ. Check the B2 console for usage. Caps reset at \(B2Caps.nextReset.formatted(date: .omitted, time: .shortened)) (midnight GMT).")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
