@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="Backup Monitor logo" width="96">
+  <img src="docs/images/logo.png" alt="" width="96">
 </p>
 
-<h1 align="center">Backup Monitor</h1>
+<h1 align="center">macOS Backup Monitor</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -11,122 +11,130 @@
   <img src="https://img.shields.io/badge/restic-0.19%2B-2F6EB5.svg" alt="restic 0.19+">
 </p>
 
-Backup Monitor is a menu bar app and a set of backup scripts for macOS. It backs up your Mac
-with [restic](https://restic.net) to Backblaze B2 or any other restic repository, and shows at
-a glance whether the backups are healthy.
+Back up your Mac automatically and see the last successful backup right in the menu bar.
+Backup Monitor runs [restic](https://restic.net/) on your Mac, saves encrypted backups to
+[Backblaze B2](https://www.backblaze.com/cloud-storage) or another restic destination,
+and lets you recover an earlier version of a file without overwriting today’s work.
 
-The scripts do the backing up. The app explains every run, audits the protections around the
-backup, and browses and restores files. It reads what the scripts write and asks restic and the
-storage provider directly. It changes nothing on its own: **Back Up Now** starts the backup job,
-and Restore writes into a new folder you confirm.
+Choose your folders and schedule once. Setup checks the connection, saves your credentials
+in Keychain, installs the scheduled jobs and starts your first backup.
 
-<p align="center">
-  <a href="docs/images/menubar-states-light.png">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-states-dark.png">
-      <img alt="The menu bar icon in each state: healthy, running, warning, late, failing and unknown, labeled" src="docs/images/menubar-states-light.png" width="560">
-    </picture>
-  </a>
-</p>
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+    <img src="docs/images/overview-light.png" alt="Overview shows backup health, the last and next run and recent activity">
+  </picture>
+</a>
 
-<p align="center">
-  <a href="docs/images/overview-light.png">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-      <img alt="The Overview window: backups are up to date, last and next backup, recent activity" src="docs/images/overview-light.png" width="780">
-    </picture>
-  </a>
-</p>
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-dark.png)
 
-<table>
-  <tr>
-    <td width="50%">
-      <a href="docs/images/menu-panel-light.png">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
-          <img alt="The menu bar panel" src="docs/images/menu-panel-light.png">
-        </picture>
-      </a>
-    </td>
-    <td width="50%">
-      <a href="docs/images/coverage-light.png">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/coverage-dark.png">
-          <img alt="Coverage: the home folder as a tree, with what is backed up and what is skipped" src="docs/images/coverage-light.png">
-        </picture>
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td>
-      <a href="docs/images/restore-light.png">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.png">
-          <img alt="Restore: browse any snapshot like a folder" src="docs/images/restore-light.png">
-        </picture>
-      </a>
-    </td>
-    <td>
-      <a href="docs/images/setup-storage-light.png">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-storage-dark.png">
-          <img alt="First-run setup: where should backups go" src="docs/images/setup-storage-light.png">
-        </picture>
-      </a>
-    </td>
-  </tr>
-</table>
+[Get started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) ·
+[Usage](#usage) · [Architecture](#architecture) · [Development](#development) ·
+[Disaster recovery](#disaster-recovery) · [Trademarks](#trademarks)
 
-## Contents
+## Why use this for backup?
 
-1. [Features](#features)
-2. [Getting started](#getting-started)
-3. [Architecture](#architecture)
-4. [Usage](#usage)
-5. [Development](#development)
-6. [Disaster recovery](#disaster-recovery)
-7. [Trademarks](#trademarks)
+[Dropbox](https://www.dropbox.com/plans) and [Google Drive](https://workspace.google.com/products/drive/)
+make it easy to share a working folder and edit files together. If you mainly want to recover
+your own files, you can choose storage and backup history separately.
 
-## Features
-
-- **Menu bar:** A cloud with an upward arrow. A mark means attention: a blue dot is running, an orange triangle is warning, a yellow dot with clock hands is late, a red dot is failing. The shapes differ so the states do not depend on color alone. Files that vanish mid-backup count as a warning, with a note
-- **Overview:** Health, live upload progress, last and next backup, cleanup and integrity check
-- **Activity:** Every event from `status.log`: runs, interrupted runs, config mirror, cleanup, checks, alerts, restores. Filter by today, 7 days, 30 days or all time
-- **Snapshots:** Every snapshot, and the files that changed since the one before
-- **Restore:** Browse any snapshot like a folder, find every version of a file, and restore files or folders into a new dated folder (default `~/Downloads/<date>_restore-<snapshot>`), with a size check, progress and a stop button
-- **Storage:** Size in B2, monthly cost estimate, and upload and stored-size history (30 days to all time, by day, week or month). Also today's estimated use against your B2 daily caps, which you enter in the app because B2 has no API for them
-- **Coverage:** The home folder as a tree: backed up, waiting for first backup, has exclusions, via config mirror, skipped (with the reason) or not backed up. It judges against the latest snapshot and the excludes file. When the backup covers the whole home folder, everything counts as backed up unless the excludes file skips it, and folders where a rule skips something at a fixed place inside show as "Has exclusions", with the reasons of those rules. Rules that match a name at any depth, such as `node_modules`, do not mark every folder; they show on the rows they skip. An Exclusions section under the tree lists every block of the excludes file in plain words, with how many folders or files each one skips. A pattern that restic cannot read is marked, because restic refuses to run with one. Use the button at the right of a block to highlight the rows it skips, and more lightly the folders above them, or Edit… to open the skip rules in Edit Settings. With a folder list, each hidden file and folder is marked by what the config mirror copied: all, part (with what was copied) or none
-- **Schedule:** Whether the installed scripts and jobs match this version of the app, with Install, Update and Repair. Also Edit Settings, Run Setup Again, the two launchd jobs, retention, every backup script and settings file (what it does, what runs it, last activity, whether the backed-up copy is current, source), the config mirror and open at login
-- **Security:** Live checks: key cannot delete, one bucket and 90-day lifecycle (Backblaze repositories only), Full Disk Access, restic pinned, Keychain and notifications allowed. Tool access rules appear when `~/.claude/settings.json` exists: they check that deny rules keep coding tools from pruning the backups or reading the backup credentials. A standing warning notes that nothing alerts you off the Mac. The monthly data checks and restore tests are listed here too
-
-Backup alerts are notifications. The scripts call `restic-data-notify`, which opens
-`backup-monitor://notify?subtitle=…&message=…`. Clicking an alert opens the window.
+- **Pay for what you store.** [B2 bills by usage](https://www.backblaze.com/cloud-storage/pricing).
+  That can cost less than a fixed subscription. Compare your stored history and expected downloads with your current plan.
+- **Spend less time uploading.** After the first backup, [restic reuses data it already has](https://restic.readthedocs.io/en/stable/040_backup.html).
+  Small edits can make repeat backups much quicker than uploading the whole folder again.
+- **Keep control of the password.** [restic encrypts your data](https://restic.readthedocs.io/en/stable/100_references.html)
+  before it leaves your Mac. Keep a copy of the repository password somewhere you can reach if you lose the Mac.
+- **Recover yesterday’s work.** Each backup gives you a snapshot, a browsable view of your files at that time.
+  If you overwrite a document, restore the earlier copy alongside the current one.
 
 ## Getting started
 
-Open Backup Monitor. With no settings yet, it opens a setup window that walks through:
+You need macOS 15 or later, [restic](https://restic.readthedocs.io/en/stable/020_installation.html) 0.19 or later
+installed through [Homebrew](https://brew.sh/) with `brew install restic`, and a backup destination. To build and open the app from a clone, install [Xcode](https://developer.apple.com/xcode/)
+with Swift 6 and run `make app`. If you already have the app, open **Backup Monitor**.
 
-1. **Storage:** a Backblaze B2 bucket (endpoint, bucket, optional folder) and an application
-   key, or any other restic repository (a local folder, `sftp:` or `rest:`).
-2. **Password:** create a new repository, or connect to an existing one (moving to a new Mac).
-   Suggest Password makes a strong one.
-3. **This Mac:** the host name restic records, defaulting to the Mac's name.
-4. **Folders:** the whole home folder, or chosen folders, and the skip rules.
-5. **Schedule:** how often to back up, how much history to keep, and when the watchdog alerts.
-6. **Full Disk Access:** how to give it to restic.
-7. **Finish:** Set Up tests the connection (or creates the repository), saves the password and
-   key in the login keychain, writes the settings, installs the scripts and jobs, and starts
-   the first backup with its progress shown. If you turn off **Run the first backup now** on the
-   review page, the jobs load without starting one and the first backup runs one interval later.
-   If a step fails, it says why and changes nothing after it.
+1. **Choose storage.** Enter your B2 endpoint, bucket and application key, or choose a local folder, SFTP or a restic server.
+2. **Create or reconnect.** Save the suggested password for a new repository or enter your existing password. Check the Mac name, especially when moving to a new Mac.
+3. **Pick folders.** Select your home folder or individual folders. Review [what gets skipped](#what-is-skipped) before your first run.
+4. **Set a schedule.** Back up hourly by default. Choose how long to keep older versions and when to warn you about a missed backup.
+5. **Grant Full Disk Access** to restic using the path shown in setup.
+6. **Select Set Up.** Follow the first upload in Overview. To wait until the next interval, clear **Run the first backup now** before you finish.
 
-Later, Schedule > Setup > **Edit Settings** changes the folders, skip rules, schedule, history,
-host name and monthly checks. **Run Setup Again** moves to other storage or a new password.
+After the first run, open **Coverage** and try restoring a file. Change folders or timing under
+**Schedule → Setup → Edit Settings**. Use **Run Setup Again** to change storage or the repository password.
+
+## Features
+
+- **Schedule** runs backups periodically even when the window is closed. Adjust the interval, retention and monthly checks, or repair a missing job.
+- **Overview** shows upload progress and the next run. The menu bar flags a late, incomplete or failed backup. [See what each icon means](#menu-bar-status).
+- **Coverage** shows which folders are included and why others are skipped. Select an exclusion to highlight affected files or edit the rule.
+- **Snapshots and Restore** show what changed between backups. Browse versions, check the space needed and restore into a new dated folder.
+- **Storage** tracks uploads and stored size over time. For B2, see estimated monthly cost and compare usage with the daily caps you enter.
+- **Activity** lets you filter past backups, interruptions, checks, alerts and restores by date.
+- **Security** checks Full Disk Access, Keychain, notifications and B2 permissions. Monthly checks can verify stored data and test a restore. [Alerts](#alerts) appear only on this Mac.
+
+## Screenshots
+
+### Choose a backup destination
+
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-storage-dark.png">
+    <img src="docs/images/setup-storage-light.png" alt="Setup asks where to store backups">
+  </picture>
+</a>
+
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-dark.png)
+
+### Check backup status from the menu bar
+
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-states-dark.png">
+    <img src="docs/images/menubar-states-light.png" alt="Healthy, running, warning, late, failing and unknown icons">
+  </picture>
+</a>
+
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-dark.png)
+
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
+    <img src="docs/images/menu-panel-light.png" alt="Menu with the last backup and controls to back up or restore">
+  </picture>
+</a>
+
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-dark.png)
+
+### See which folders are covered
+
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/coverage-dark.png">
+    <img src="docs/images/coverage-light.png" alt="The folder tree explains which files are included or skipped">
+  </picture>
+</a>
+
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-dark.png)
+
+### Restore a file from an earlier backup
+
+<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-light.png">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.png">
+    <img src="docs/images/restore-light.png" alt="Restore lets you browse a saved version of a folder">
+  </picture>
+</a>
+
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-dark.png)
+
+## Advanced setup
+
+The app handles installation during setup. Use the command line if you want to manage the background jobs yourself.
 
 ### Command-line install
 
-The app bundles the backup scripts and the two launchd jobs. The source is under `backup/` in
-this repository. The installer puts them in place. From a clone, run:
+Run this command from a clone to install the [backup tools and scheduled jobs](backup/).
 
 ```sh
 make install
@@ -195,8 +203,9 @@ each run, and Security reads the B2 key to ask Backblaze what it may do.
 
 ### What is skipped
 
-The backup skips only what is safe to lose or rebuild. All of `~/Library` (Mail, Messages, app
-data, Preferences) is otherwise backed up.
+When you select your home folder, the default rules include much of `~/Library`.
+**Check Coverage for files you cannot replace.** Some apps keep their only copy of your data
+in excluded folders, especially `~/Library/Containers`.
 
 - **Caches and noise:** caches (including rebuildable tool output such as `node_modules`), logs
   (including crash dumps), Trash, sockets, temporary files and system indexes (Spotlight, Biome).
@@ -249,7 +258,7 @@ The Overview window explains the same state in words.
 
 ### Alerts
 
-The scripts raise an alert when:
+These events trigger a notification on your Mac.
 
 - a backup fails (`Backup failed`), or is saved with unreadable files (`Backup incomplete`)
 - the config mirror fails (`Config copy failed`)
@@ -264,14 +273,16 @@ success and shows as a warning, with no alert.
 
 Alerts are local. If the Mac is off or asleep, or the app has quit, nothing tells you the
 backups stopped, and Security keeps a standing warning about it. For a stronger guarantee, have
-a service outside the Mac, such as Healthchecks.io, expect a ping after each backup.
+a service outside the Mac, such as [Healthchecks.io](https://healthchecks.io/), expect a ping after each backup.
 
 ### Scheduled jobs
 
-- **Every `BACKUP_INTERVAL_MINUTES` (60 by default), counted from when the last run finished, and at login:** Mirror the config files (if `MIRROR_DIR` is set), then back up the folders in `backup-paths`
-- **After the first successful backup each day:** `forget --prune`: keep every backup for `KEEP_HOURLY`, one a day for `KEEP_DAILY`. Then record the repository size for Storage
-- **After the first successful backup each month:** `restic check` of `CHECK_SUBSET` of the data, then the restore test
-- **Every hour:** The watchdog, a separate job, so a stopped backup job is still noticed
+| When | What runs |
+| --- | --- |
+| At login and every 60 minutes by default | Copy optional configuration files, then back up the selected folders. Set the interval with `BACKUP_INTERVAL_MINUTES`. |
+| First successful backup each day | Apply retention and record storage size. By default, keep one snapshot per hour for seven days and one per day for 90 days. |
+| First successful backup each month | Check a sample of stored data and test a restore when configured. |
+| Every hour | A separate watchdog checks for missed backups even if the backup job stops. |
 
 A run that outlasts its interval makes the next one skip (`SKIP previous run still going`). A
 failed check or restore test is retried the next day, not every hour. Full restic output goes to
@@ -400,10 +411,10 @@ never its value) still run against your login keychain.
 `make dmg` signs the app ad hoc. [docs/releasing.md](docs/releasing.md) covers opening it on
 another Mac and how to sign with a Developer ID and notarize it.
 
-### Screenshots
+### Generate screenshots for development
 
-The app renders every screen itself, in light and dark, with no Screen Recording permission.
-It reads the live repository, so point it at a demo home folder with `CFFIXED_USER_HOME` before
+To update the images in README.md, render the app in light and dark mode. No Screen Recording permission is needed.
+The app reads the live repository, so point it at a demo home folder with `CFFIXED_USER_HOME` before
 you publish the images:
 
 ```sh
@@ -422,7 +433,7 @@ in this repository is secret. Restore the backup first, then reinstall the scrip
 From the offline copy you need the **restic repository password**, the **B2 master application
 key** (key ID and key) and the Backblaze account login.
 
-1. **Install restic:** Install Homebrew, then run `brew install restic`. Any restic from 0.19 on
+1. **Install restic:** Install [Homebrew](https://brew.sh/), then run `brew install restic`. Any restic from 0.19 on
    reads the repository.
 2. **Allow the download:** In the B2 console, under Caps & Alerts, set the daily download cap
    above what you will restore. A cap stops a restore partway.
