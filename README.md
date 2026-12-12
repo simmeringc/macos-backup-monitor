@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="docs/images/restic-pilot-light.svg">
+  <a href="docs/images/restic-pilot-wordmark-light.svg">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/images/restic-pilot-dark.svg">
-      <img src="docs/images/restic-pilot-light.svg" alt="Restic Pilot" height="120">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/restic-pilot-wordmark-dark.svg">
+      <img src="docs/images/restic-pilot-wordmark-light.svg" alt="Restic Pilot" height="120">
     </picture>
   </a>
 </p>
