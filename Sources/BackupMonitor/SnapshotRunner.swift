@@ -41,7 +41,7 @@ enum SnapshotRunner {
             for section in SidebarItem.allCases {
                 if CommandLine.arguments.contains("--portfolio") && ![.overview, .activity, .restore, .coverage].contains(section) { continue }
                 let view = MainWindow(initialSection: section).environment(model)
-                await capture(view, size: CGSize(width: section == .restore || section == .activity ? 1190 : 980, height: section == .overview ? 825 : 700), titled: true,
+                await capture(view, size: CGSize(width: section == .restore || section == .activity ? 1190 : 980, height: section == .overview ? 960 : 700), titled: true,
                               appearance: appearance, to: directory.appending(path: "\(section.slug)-\(name).png"))
             }
             if !CommandLine.arguments.contains("--portfolio") {

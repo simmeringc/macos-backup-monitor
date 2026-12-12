@@ -34,6 +34,25 @@ import Testing
         #expect(base.scope != changed.scope)
     }
 
+    @Test func historyKeepsTheWorstBackupResultEachDay() throws {
+        let records = RunRecord.parseLines("""
+        2026-10-01 10:00 FAIL exit 1  no snapshot  "unable to open repository"
+        2026-10-01 11:00 WARN snapshot aaaaaaaa  1 new, 2 changed  +100 bytes  3s
+        2026-10-01 12:00 OK   snapshot bbbbbbbb  1 new, 2 changed  +100 bytes  3s
+        2026-10-02 10:00 OK   snapshot cccccccc  1 new, 2 changed  +100 bytes  3s  "1 file vanished while being read"
+        2026-10-02 11:00 OK   snapshot dddddddd  1 new, 2 changed  +100 bytes  3s
+        2026-10-03 10:00 OK   snapshot eeeeeeee  1 new, 2 changed  +100 bytes  3s
+        2026-10-04 10:00 START backup 13 folders
+        2026-10-04 11:00 SKIP previous run still going
+        2026-10-04 12:00 FAIL restore test  "mismatch"
+        """)
+        let results = HealthCalendar.dailyResults(records, since: .distantPast, calendar: .current)
+        #expect(results.keys.sorted().compactMap { results[$0] } == [.fail, .warn, .ok])
+        #expect(HealthCalendar.dailyResults(records.reversed(), since: .distantPast, calendar: .current) == results)
+        let lastDay = try #require(results.keys.max())
+        #expect(HealthCalendar.dailyResults(records, since: lastDay, calendar: .current) == [lastDay: .ok])
+    }
+
     @Test func storageForecastUsesAtLeastAWeek() {
         #expect(StorageSummary.forecast(start: 100, current: 110, seconds: 86400) == nil)
         #expect(StorageSummary.forecast(start: 100, current: 110, seconds: 10 * 86400) == 140)

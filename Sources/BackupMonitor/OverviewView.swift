@@ -9,27 +9,31 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 statusCard
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
-                    StatCard(title: model.lastSavedIncomplete ? "Last successful backup" : "Last backup", value: Format.relative(model.lastSuccess),
-                             detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
-                    if model.schedulePending {
-                        StatCard(title: "Next backup", value: "Update pending",
-                                 detail: "Open Schedule to apply the new interval.", symbol: "calendar.badge.clock")
-                    } else {
-                        StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
-                                 detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
-                                     : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
-                                 symbol: "calendar.badge.clock")
+                Grid(horizontalSpacing: 16, verticalSpacing: 16) {
+                    GridRow {
+                        StatCard(title: model.lastSavedIncomplete ? "Last successful backup" : "Last backup", value: Format.relative(model.lastSuccess),
+                                 detail: Format.clock(model.lastSuccess), symbol: "clock.arrow.circlepath")
+                        if model.schedulePending {
+                            StatCard(title: "Next backup", value: "Update pending",
+                                     detail: "Open Schedule to apply the new interval.", symbol: "calendar.badge.clock")
+                        } else {
+                            StatCard(title: "Next backup", value: model.isBackingUp ? "After this one" : Format.relative(model.nextRun),
+                                     detail: model.isBackingUp ? "\(Self.interval.capitalizedFirst) after this run finishes"
+                                         : "\(Format.clock(model.nextRun)) · \(Self.interval) after the last run finished",
+                                     symbol: "calendar.badge.clock")
+                        }
                     }
-                    StatCard(title: "Restore test", value: model.lastTest.map { $0.shownOutcome.label } ?? "Not yet",
-                             detail: model.lastTest.map { Format.clock($0.date) + " · " + $0.summary } ?? "Monthly file comparison",
-                             symbol: "checkmark.circle")
-                    StatCard(title: "Last integrity check", value: model.lastCheck.map { Format.relative($0.date) } ?? model.lastCheckMonth.map(Self.month) ?? "Not yet",
-                             detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · \(Paths.config.checkSubset) re-downloaded monthly" } ?? "\(Paths.config.checkSubset) of the backup re-downloaded monthly",
-                             symbol: "checkmark.shield")
+                    GridRow {
+                        StatCard(title: "Restore test", value: model.lastTest.map { $0.shownOutcome.label } ?? "Not yet",
+                                 detail: model.lastTest.map { Format.clock($0.date) + " · " + $0.summary } ?? "Monthly file comparison",
+                                 symbol: "checkmark.circle")
+                        StatCard(title: "Last integrity check", value: model.lastCheck.map { Format.relative($0.date) } ?? model.lastCheckMonth.map(Self.month) ?? "Not yet",
+                                 detail: model.lastCheck.map { "\($0.outcome == .ok ? "Passed" : "Failed") \(Format.clock($0.date)) · \(Paths.config.checkSubset) re-downloaded monthly" } ?? "\(Paths.config.checkSubset) of the backup re-downloaded monthly",
+                                 symbol: "checkmark.shield")
+                    }
                 }
                 HealthCalendar()
-                StorageSummary()
+                StorageSummary(showDetails: true)
                 recentActivity
             }
             .padding(24)
@@ -135,10 +139,10 @@ struct StatCard: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {
                 Label(title, systemImage: symbol).font(.subheadline).foregroundStyle(.secondary)
-                Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+                Text(value.capitalizedFirst).font(.title3.weight(.semibold)).monospacedDigit()
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(4)
         }
     }

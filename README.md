@@ -27,11 +27,11 @@ earlier draft to a separate folder without overwriting your current work.
 <a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img src="docs/images/overview-light.png" alt="Overview shows backup health, the last and next run and recent activity">
+    <img src="docs/images/overview-light.png" alt="Restic Pilot Overview with 30 days of backup history, including warnings, failures and days with no recorded backup">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-dark.png)
+Overview with sample data · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-dark.png)
 
 ## Contents
 
@@ -251,9 +251,11 @@ apps and extensions carry them as part of the install.
 
 ## Usage
 
-Start with **Overview**. A gray day means there was no recorded backup. The app can't tell
-whether the Mac was asleep. A cross marks a failure and an exclamation mark marks a warning.
-Select a day to investigate it in **Activity**. Use **Reset** to clear a date or search.
+In **Overview**, each block represents one day. A failed backup marks the day red even if
+a later retry succeeds. Orange means at least one warning and no failures. Green means
+all recorded backups succeeded. Gray means there was no recorded result.
+
+Select a day to see its runs in **Activity**. Use **Reset** to clear a date or search.
 
 ### Check a file and recover it
 

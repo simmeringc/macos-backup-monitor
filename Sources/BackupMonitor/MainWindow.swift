@@ -49,7 +49,11 @@ struct MainWindow: View {
     }
 
     private func links(_ items: [SidebarItem]) -> some View {
-        ForEach(items) { item in Label(item.rawValue, systemImage: item.symbol).tag(item) }
+        ForEach(items) { item in
+            Label { Text(item.rawValue) } icon: {
+                Image(systemName: item.symbol).foregroundStyle(section == item ? Color.primary : Color.accentColor)
+            }.tag(item)
+        }
     }
 
     private var sections: some View {
@@ -57,7 +61,9 @@ struct MainWindow: View {
             List(selection: $section) {
                 Section("Monitor") { links([.overview, .activity, .storage]) }
                 Section("Recovery") { links([.snapshots, .restore, .coverage]) }
-                Section("System") { links([.schedule, .security]); SettingsLink { Label("Settings", systemImage: "gear") }.buttonStyle(.plain) }
+                Section("System") { links([.schedule, .security]); SettingsLink {
+                    Label { Text("Settings") } icon: { Image(systemName: "gear").foregroundStyle(Color.accentColor) }
+                }.buttonStyle(.plain) }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {

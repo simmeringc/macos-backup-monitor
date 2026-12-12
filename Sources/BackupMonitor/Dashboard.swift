@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 struct HostPicker: View {
@@ -14,16 +13,50 @@ struct HostPicker: View {
     }
 }
 
+private struct HistoryBlock: View {
+    let result: RunRecord.Outcome?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(result?.tint ?? Color.secondary.opacity(0.23))
+            .overlay {
+                if result == .fail || result == .warn {
+                    Text(result == .fail ? "×" : "!").font(.system(size: 13, weight: .bold)).foregroundStyle(.black)
+                }
+            }
+    }
+}
+
 struct HealthCalendar: View {
     @Environment(BackupModel.self) private var model
     @State private var days = 30
 
+    /// A successful retry updates current health, but doesn't erase earlier problems that day.
+    nonisolated static func dailyResults(_ runs: [RunRecord], since start: Date, calendar: Calendar) -> [Date: RunRecord.Outcome] {
+        var results: [Date: RunRecord.Outcome] = [:]
+        for run in runs where run.date >= start && run.kind == .backup && [.ok, .fail, .warn].contains(run.outcome) {
+            let day = calendar.startOfDay(for: run.date)
+            let result = run.shownOutcome
+            if results[day] == nil || result == .fail || (result == .warn && results[day] == .ok) {
+                results[day] = result
+            }
+        }
+        return results
+    }
+
+    private func key(_ result: RunRecord.Outcome?) -> some View {
+        HStack(spacing: 5) {
+            HistoryBlock(result: result).frame(width: 14, height: 14).accessibilityHidden(true)
+            Text(result?.label ?? "No record")
+        }
+    }
+
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
-        let records = Dictionary(grouping: model.runs.filter { $0.kind == .backup && [.ok, .fail, .warn].contains($0.outcome) }) {
-            calendar.startOfDay(for: $0.date)
-        }
+        let dates = (0..<days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+        let firstDay = dates.first ?? today
+        let results = Self.dailyResults(model.runs, since: firstDay, calendar: calendar)
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -35,28 +68,35 @@ struct HealthCalendar: View {
                     }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 30), spacing: 4) {
-                    ForEach((0..<days).reversed(), id: \.self) { offset in
-                        if let day = calendar.date(byAdding: .day, value: -offset, to: today) {
-                            let results = records[day]?.map(\.shownOutcome) ?? []
-                            let worst: RunRecord.Outcome? = results.contains(.fail) ? .fail : results.contains(.warn) ? .warn : results.first
-                            let title = day.formatted(date: .abbreviated, time: .omitted) + " · " + (worst?.label ?? "No recorded backup")
-                            Button {
-                                model.activityDay = day
-                                model.requestedSection = .activity
-                            } label: {
-                                RoundedRectangle(cornerRadius: 3).fill(worst?.tint ?? Color.secondary.opacity(0.17)).frame(height: 18)
-                                    .overlay { if worst == .fail || worst == .warn { Text(worst == .fail ? "×" : "!").bold().foregroundStyle(.primary) } }
-                            }.buttonStyle(.plain).help(title).accessibilityLabel(title)
-                        }
+                    ForEach(dates, id: \.self) { day in
+                        let result = results[day]
+                        let title = day.formatted(date: .abbreviated, time: .omitted) + " · " + (result?.label ?? "No recorded backup")
+                        Button {
+                            model.activityDay = day
+                            model.requestedSection = .activity
+                        } label: {
+                            HistoryBlock(result: result).frame(height: 18)
+                        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+                            .accessibilityHint("Show this day in Activity")
                     }
                 }
-                Text("Oldest to newest · × failure · ! warning · gray means no recorded backup").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    Text(firstDay.formatted(.dateTime.month(.abbreviated).day()))
+                    Spacer(minLength: 0)
+                    key(.ok)
+                    key(.warn)
+                    key(.fail)
+                    key(nil)
+                    Spacer(minLength: 0)
+                    Text("Today")
+                }.font(.callout)
             }.padding(4)
         }
     }
 }
 
 struct StorageSummary: View {
+    var showDetails = false
     @Environment(BackupModel.self) private var model
     var body: some View {
         let samples = model.runs.filter { $0.kind == .size && $0.repositoryBytes != nil && $0.date > Date.now.addingTimeInterval(-30 * 86400) }.reversed()
@@ -67,17 +107,14 @@ struct StorageSummary: View {
                     Text(Format.bytes(model.stats?.totalSize)).monospacedDigit()
                     if let first = samples.first, let start = first.repositoryBytes, let current = model.stats?.totalSize,
                        let estimate = Self.forecast(start: start, current: current, seconds: Date.now.timeIntervalSince(first.date)) {
-                        Text("In 30 days at this rate ≈ " + Format.bytes(estimate) + (Paths.config.isBackblaze ? " · " + (Double(estimate) / 1e12 * B2Caps.storagePerTBMonth).formatted(.currency(code: "USD")) + "/month" : ""))
+                        Text("Projected in 30 days · " + Format.bytes(estimate) + (Paths.config.isBackblaze ? " · " + (Double(estimate) / 1e12 * B2Caps.storagePerTBMonth).formatted(.currency(code: "USD")) + "/month" : ""))
                             .font(.caption).foregroundStyle(.secondary)
-                    } else { Text("Forecast needs a week of size history").font(.caption).foregroundStyle(.secondary) }
+                    } else { Text("Forecast available after a week of size history").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                if samples.count > 1 {
-                    Chart(Array(samples)) { run in
-                        LineMark(x: .value("Day", run.date), y: .value("Bytes", run.repositoryBytes ?? 0))
-                    }.chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 130, height: 40)
+                if showDetails {
+                    Button("View storage") { model.requestedSection = .storage }.buttonStyle(.link)
                 }
-                Button("Details") { model.requestedSection = .storage }.buttonStyle(.link)
             }.padding(4)
         }
     }
