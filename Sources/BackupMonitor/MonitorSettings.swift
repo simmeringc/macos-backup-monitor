@@ -11,7 +11,7 @@ struct MonitorSettings: View {
 
     var body: some View {
         Form {
-            Section("Backup Monitor") {
+            Section("Restic Pilot") {
                 Toggle("Open at login", isOn: Binding(
                     get: { openAtLogin },
                     set: { enabled in

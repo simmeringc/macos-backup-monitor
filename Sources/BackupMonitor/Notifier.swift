@@ -11,7 +11,7 @@ extension Notification.Name {
 /// Receives alerts from the backup scripts and shows them as macOS notifications.
 /// The scripts call `restic-data-notify`, which opens
 ///   backup-monitor://notify?subtitle=<title>&message=<body>
-/// Clicking a notification opens the Backup Monitor window.
+/// Clicking a notification opens the Restic Pilot window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -60,14 +60,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     static func post(title: String, body: String) {
         let content = UNMutableNotificationContent()
-        content.title = title.isEmpty ? "Backup Monitor" : title
+        content.title = title.isEmpty ? "Restic Pilot" : title
         content.body = body
         if !UserDefaults.standard.bool(forKey: "quietAlerts") { content.sound = .default }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
-    // Show alerts even while the Backup Monitor window is in front.
+    // Show alerts even while the Restic Pilot window is in front.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]

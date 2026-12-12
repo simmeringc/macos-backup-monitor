@@ -130,7 +130,7 @@ struct SetupWizard: View {
                 Divider()
                 footer
             }
-            .navigationTitle(flow.rerun ? "Run Setup Again" : "Set Up Backup Monitor")
+            .navigationTitle(flow.rerun ? "Run Setup Again" : "Set Up Restic Pilot")
         }
         .groupBoxStyle(CardGroupBoxStyle())
     }
@@ -283,7 +283,7 @@ private struct WelcomePage: View {
                 HStack(spacing: 16) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(flow.rerun ? "Set up again" : "Welcome to Backup Monitor").font(.largeTitle.weight(.semibold))
+                        Text(flow.rerun ? "Set up again" : "Welcome to Restic Pilot").font(.largeTitle.weight(.semibold))
                         Text("Encrypted backups of your Mac, in storage you own.").font(.title3).foregroundStyle(.secondary)
                     }
                 }
@@ -352,7 +352,7 @@ struct StoragePage: View {
 
     var body: some View {
         StepPage(title: "Where should backups go?",
-                 subtitle: "Backup Monitor keeps the backup in a restic repository. Backblaze B2 is cheap and reliable; any place restic supports works too.",
+                 subtitle: "Restic Pilot keeps the backup in a restic repository. Backblaze B2 is cheap and reliable; any place restic supports works too.",
                  problems: []) {
             StorageFields(answers: $answers)
         }

@@ -273,7 +273,7 @@ final class RestoreJob: Identifiable {
     func stopForQuit() {
         guard phase == .restoring else { return }
         task?.cancel()
-        RestoreLog.write("WARN", "\(logSummary)  \(progress?.bytesRestored ?? 0) bytes  \(elapsed)s  \"stopped because Backup Monitor quit\"")
+        RestoreLog.write("WARN", "\(logSummary)  \(progress?.bytesRestored ?? 0) bytes  \(elapsed)s  \"stopped because Restic Pilot quit\"")
     }
 
     private var logSummary: String {

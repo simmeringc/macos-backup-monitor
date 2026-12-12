@@ -130,7 +130,7 @@ enum Audit {
     /// says that backups stopped. Nothing is set up off the Mac yet, so this stays a warning.
     static let offMacAlerts = AuditItem(
         id: "offmac", title: "No off-Mac alerts", status: .warn,
-        detail: "If this Mac is off, dead or asleep, or Backup Monitor has quit, nobody is told that backups stopped. "
+        detail: "If this Mac is off, dead or asleep, or Restic Pilot has quit, nobody is told that backups stopped. "
             + "Fix: have the backup ping an external heartbeat (e.g. Healthchecks.io) after each run, which emails you when pings stop.")
 
     /// A saved-but-incomplete backup that Full Disk Access might explain: a macOS privacy block
@@ -186,7 +186,7 @@ enum Audit {
                                                  : "Missing: \(missing.joined(separator: ", ")).")
     }
 
-    /// Every backup alert is a macOS notification: if Backup Monitor may not post them, a failing
+    /// Every backup alert is a macOS notification: if Restic Pilot may not post them, a failing
     /// backup goes unnoticed.
     private static func notificationCheck() async -> AuditItem {
         // Outside an app bundle (swift run, test runners) asking the notification center raises.
@@ -199,7 +199,7 @@ enum Audit {
 
     static func notificationItem(_ status: UNAuthorizationStatus?) -> AuditItem {
         let title = "Backup alerts can reach you"
-        let settings = "System Settings > Notifications > Backup Monitor"
+        let settings = "System Settings > Notifications > Restic Pilot"
         switch status {
         case .authorized:
             return AuditItem(id: "notifications", title: title, status: .pass,
@@ -212,7 +212,7 @@ enum Audit {
                              detail: "Notifications are turned off, so backup alerts are dropped silently. Turn on Allow Notifications in \(settings).")
         case .notDetermined:
             return AuditItem(id: "notifications", title: title, status: .warn,
-                             detail: "macOS hasn't asked yet. Quit and reopen Backup Monitor to get the prompt, or allow it in \(settings).")
+                             detail: "macOS hasn't asked yet. Quit and reopen Restic Pilot to get the prompt, or allow it in \(settings).")
         default:
             return AuditItem(id: "notifications", title: title, status: .warn,
                              detail: "Could not read the notification setting. Check \(settings).")

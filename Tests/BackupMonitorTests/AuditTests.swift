@@ -12,7 +12,7 @@ import UserNotifications
     @Test func deniedFailsWithTheFix() {
         let item = Audit.notificationItem(.denied)
         #expect(item.status == .fail)
-        #expect(item.detail.contains("System Settings > Notifications > Backup Monitor"))
+        #expect(item.detail.contains("System Settings > Notifications > Restic Pilot"))
     }
 
     @Test func notAskedYetWarns() {

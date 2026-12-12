@@ -22,7 +22,7 @@ struct BackupMonitorApp: App {
 
         Settings { MonitorSettings() }
 
-        Window("Backup Monitor", id: "main") {
+        Window("Restic Pilot", id: "main") {
             MainWindow().environment(model)
                 .frame(minWidth: 760, minHeight: 480)
         }

@@ -1,8 +1,13 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="" width="96">
+  <a href="docs/images/restic-pilot-light.svg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/restic-pilot-dark.svg">
+      <img src="docs/images/restic-pilot-light.svg" alt="Restic Pilot" height="120">
+    </picture>
+  </a>
 </p>
 
-<h1 align="center">macOS Backup Monitor</h1>
+<h1 align="center">Automated macOS Backup &amp; Recovery</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -12,21 +17,21 @@
 </p>
 
 Back up your Mac automatically and see the last successful backup right in the menu bar.
-Backup Monitor runs [restic](https://restic.net/) on your Mac, saves encrypted backups to
+Restic Pilot runs [restic](https://restic.net/) on your Mac, saves encrypted backups to
 [Backblaze B2](https://www.backblaze.com/cloud-storage) or another restic destination,
 and lets you recover an earlier version of a file without overwriting today’s work.
 
 Choose your folders and schedule once. Setup checks the connection, saves your credentials
 in Keychain, installs the scheduled jobs and starts your first backup.
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
     <img src="docs/images/overview-light.png" alt="Overview shows backup health, the last and next run and recent activity">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/overview-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-dark.png)
 
 [Get started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) ·
 [Usage](#usage) · [Architecture](#architecture) · [Development](#development) ·
@@ -51,7 +56,7 @@ your own files, you can choose storage and backup history separately.
 
 You need macOS 15 or later, [restic](https://restic.readthedocs.io/en/stable/020_installation.html) 0.19 or later
 installed through [Homebrew](https://brew.sh/) with `brew install restic`, and a backup destination. To build and open the app from a clone, install [Xcode](https://developer.apple.com/xcode/)
-with Swift 6 and run `make app`. If you already have the app, open **Backup Monitor**.
+with Swift 6 and run `make app`. If you already have the app, open **Restic Pilot**.
 
 1. **Choose storage.** Enter your B2 endpoint, bucket and application key, or choose a local folder, SFTP or a restic server.
 2. **Create or reconnect.** Save the suggested password for a new repository or enter your existing password. Check the Mac name, especially when moving to a new Mac.
@@ -78,56 +83,56 @@ After the first run, open **Coverage** and try restoring a file. Change folders 
 
 ### Choose a backup destination
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/setup-storage-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-storage-dark.png">
     <img src="docs/images/setup-storage-light.png" alt="Setup asks where to store backups">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/setup-storage-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/setup-storage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/setup-storage-dark.png)
 
 ### Check backup status from the menu bar
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-states-dark.png">
     <img src="docs/images/menubar-states-light.png" alt="Healthy, running, warning, late, failing and unknown icons">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menubar-states-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menubar-states-dark.png)
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-panel-dark.png">
     <img src="docs/images/menu-panel-light.png" alt="Menu with the last backup and controls to back up or restore">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/menu-panel-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/menu-panel-dark.png)
 
 ### See which folders are covered
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/coverage-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/coverage-dark.png">
     <img src="docs/images/coverage-light.png" alt="The folder tree explains which files are included or skipped">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/coverage-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/coverage-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/coverage-dark.png)
 
 ### Restore a file from an earlier backup
 
-<a href="https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-light.png">
+<a href="https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/restore-light.png">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.png">
     <img src="docs/images/restore-light.png" alt="Restore lets you browse a saved version of a folder">
   </picture>
 </a>
 
-Full size · [Light](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macos-backup-monitor/main/docs/images/restore-dark.png)
+Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/restore-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/restore-dark.png)
 
 ## Advanced setup
 
@@ -414,14 +419,23 @@ the two key items). To delete the backup itself, remove the repository from the 
 - **`repository is already locked`:** Another restic run, often the monthly check, holds the lock. It clears when that run ends. The monthly check waits for it. A backup or cleanup that meets the lock fails at once with an alert, and the next run goes through
 - **The icon has a yellow clock (late):** The Mac was asleep or off. The next run catches up. If it stays late, check that both jobs are loaded (Schedule)
 - **Schedule says Older version, Missing or Not loaded:** Click Update or Repair, or run `backup/install.sh`
-- **No alerts arrive:** Notifications for Backup Monitor are off in System Settings, or the app is not running. Security checks the permission
+- **No alerts arrive:** Notifications for Restic Pilot are off in System Settings, or the app is not running. Security checks the permission
 - **A backup fails with a quota or cap message:** The storage provider's daily cap is lower than the run needs. Raise it, or wait for the next day
 - **Restore fails or stops partway:** Check the free space on the destination and the provider's download cap, then run the restore again. A retry goes to a new folder and downloads the files again
 
 ## Development
 
 ```sh
-# build, install to ~/Applications/Backup Monitor.app, launch
+git clone https://github.com/simmeringc/macOS-restic-pilot.git restic-pilot
+cd restic-pilot
+```
+
+If you installed Backup Monitor with `make app`, the next build with `make app` renames
+the existing app to Restic Pilot. Settings stay in `~/.config/backup-monitor/`.
+The bundle identifier, signing certificate name and scheduled jobs stay the same.
+
+```sh
+# build, install to ~/Applications/Restic Pilot.app, launch
 scripts/build-app.sh
 
 # build and install only
@@ -459,7 +473,7 @@ The app reads the live repository, so point it at a demo home folder with `CFFIX
 you publish the images:
 
 ```sh
-"$HOME/Applications/Backup Monitor.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
+"$HOME/Applications/Restic Pilot.app/Contents/MacOS/BackupMonitor" --snapshot <folder>
 ```
 
 Add `--portfolio` for the README.md views with simulated loaded jobs and no live audit.
@@ -497,7 +511,7 @@ key** (key ID and key) and the Backblaze account login.
    ```
 
    Restore `~/.config/backup-monitor` the same way first: it holds the settings. Restore the
-   rest now or later from Backup Monitor. restic does not keep macOS created dates; modified
+   rest now or later from Restic Pilot. restic does not keep macOS created dates; modified
    dates are kept. With the config mirror on, `<mirror>/Brewfile` reinstalls the apps
    (`brew bundle --file <mirror>/Brewfile`, then `brew pin restic`), and top-level names in
    `<mirror>/home` have no leading dot: put it back when restoring (`home/zshrc` is
@@ -525,7 +539,7 @@ key** (key ID and key) and the Backblaze account login.
    and loads the jobs with the restored settings. Then give restic (the path the installer
    prints) Full Disk Access in System Settings. The first backup finds the restored files
    already in B2 and uploads almost nothing.
-7. **Reinstall Backup Monitor:** From the same clone, run `make app`.
+7. **Reinstall Restic Pilot:** From the same clone, run `make app`.
 
 Steps 6 and 7 can also be done in the app instead of the terminal: install it (`make app`, or
 from the disk image), and in setup choose **Connect to an existing repository**, enter the key
@@ -536,6 +550,6 @@ commands in step 5 can be skipped.
 ## Trademarks
 
 Backblaze and B2 are trademarks of Backblaze, Inc. restic is an independent open source
-project. Apple, Mac, macOS, iCloud and Keychain are trademarks of Apple Inc. Backup Monitor is
+project. Apple, Mac, macOS, iCloud and Keychain are trademarks of Apple Inc. Restic Pilot is
 an independent project: it is not affiliated with, sponsored by or endorsed by Backblaze, the
 restic project or Apple, and it uses those names only to say what it works with.

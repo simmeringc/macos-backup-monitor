@@ -9,7 +9,7 @@
 # script, has Full Disk Access to read those.
 # A candidate must be 1 KB to 50 MB and unchanged since the snapshot (modified before it, same size).
 #
-# status.log lines, read by Backup Monitor:
+# status.log lines, read by Restic Pilot:
 #   OK   restore test  <n> files matched  <bytes> bytes  <s>s
 #   FAIL restore test  "<reason>"
 setopt extendedglob

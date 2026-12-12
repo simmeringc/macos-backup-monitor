@@ -87,7 +87,7 @@ struct MenuPanel: View {
                 openWindow(id: "main")
                 NSApp.activate()
             } label: {
-                Text("Open Backup Monitor").frame(maxWidth: .infinity)
+                Text("Open Restic Pilot").frame(maxWidth: .infinity)
             }
             .keyboardShortcut("o")
             .buttonStyle(.borderedProminent)
@@ -180,14 +180,14 @@ struct SetupPrompt: View {
             HStack(spacing: 10) {
                 StatusCloud(health: .unknown, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Backup Monitor is not set up").font(.headline)
+                    Text("Restic Pilot is not set up").font(.headline)
                     Text("Nothing is being backed up yet.").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Text("Setup connects to your storage, picks what to back up and starts the first backup. It takes about five minutes.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button(action: start) {
-                Text("Set Up Backup Monitor…").frame(maxWidth: .infinity)
+                Text("Set Up Restic Pilot…").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
         }

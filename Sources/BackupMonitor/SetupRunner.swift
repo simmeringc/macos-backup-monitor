@@ -274,7 +274,7 @@ struct SetupRunner: Sendable {
 
     private func install() async throws {
         guard let installer = environment.backupFolder?.appending(path: "install.sh") else {
-            throw SetupFailure(task: .install, message: "The installer is missing from the app. Download Backup Monitor again.")
+            throw SetupFailure(task: .install, message: "The installer is missing from the app. Download Restic Pilot again.")
         }
         let arguments = Self.installerArguments(loadJobs: environment.loadJobs, runFirstBackup: answers.runFirstBackup)
         let result = await Shell.run(installer.path(percentEncoded: false), arguments, environment: ["HOME": environment.homePath])
