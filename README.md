@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">Automated macOS Backup &amp; Recovery</h1>
+<h1 align="center">Restic Pilot for macOS</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -33,9 +33,18 @@ in Keychain, installs the scheduled jobs and starts your first backup.
 
 Full size · [Light](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-light.png) · [Dark](https://raw.githubusercontent.com/simmeringc/macOS-restic-pilot/main/docs/images/overview-dark.png)
 
-[Get started](#getting-started) · [Features](#features) · [Screenshots](#screenshots) ·
-[Usage](#usage) · [Architecture](#architecture) · [Development](#development) ·
-[Disaster recovery](#disaster-recovery) · [Trademarks](#trademarks)
+## Contents
+
+1. [Why use this for backup?](#why-use-this-for-backup)
+2. [Getting started](#getting-started)
+3. [Features](#features)
+4. [Screenshots](#screenshots)
+5. [Advanced setup](#advanced-setup)
+6. [Architecture](#architecture)
+7. [Usage](#usage)
+8. [Development](#development)
+9. [Disaster recovery](#disaster-recovery)
+10. [Trademarks](#trademarks)
 
 ## Why use this for backup?
 
